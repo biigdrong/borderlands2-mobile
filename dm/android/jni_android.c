@@ -1078,3 +1078,8 @@ JNIEXPORT jfloatArray JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeDos2HudRec
 #endif
 }
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetOpmode(JNIEnv *env, jclass cls, jint m) { (void)env; (void)cls; dm_set_opmode(m ? 1 : 0); }
+int dm_touch_look_add(float dx_dp, float dy_dp, float k) __attribute__((weak));
+JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeLookDelta(JNIEnv *env, jclass cls, jfloat dx_dp, jfloat dy_dp, jfloat tilt_sec_per_dp) {
+    (void)env; (void)cls;
+    return (dm_touch_look_add && dm_touch_look_add(dx_dp, dy_dp, tilt_sec_per_dp)) ? JNI_TRUE : JNI_FALSE;
+}
