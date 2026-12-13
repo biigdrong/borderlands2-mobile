@@ -69,8 +69,7 @@ final class FrontMenu implements PauseMenu.Listener {
         frame.addView(menu, new FrameLayout.LayoutParams(-1, -1));
     }
     boolean isOpen() { return open; }
-    // This port is Chinese only: the pause menu and the gamepad dialog show the Chinese text below whatever the phone's language is (the
-    // English literal of the call site is the key; an unknown one falls back to English, so add a row when adding a text).
+    // Default to English across all locales (retaining ZH table for reference).
     private static final String[][] ZH = {
         {"Paused", "已暂停"},
         {"Resume", "继续游戏"},
@@ -119,7 +118,6 @@ final class FrontMenu implements PauseMenu.Listener {
         {"Switch: two sticks, nx2android's layout", "Switch：双摇杆，nx2android 布局"},
     };
     private String t(String ru, String en) {
-        for (String[] z : ZH) if (z[0].equals(en)) return z[1];
         return en;
     }
 
@@ -249,8 +247,10 @@ final class FrontMenu implements PauseMenu.Listener {
         for (int i = 0; i < saves.length; i++) { String[] f = saves[i].split("\t"); labels[i] = f[0] + (f.length > 2 ? String.format(Locale.ROOT, "  (%s %s, %.1f MB)", f[1], t("файл.", "files"), Long.parseLong(f[2]) / 1048576.0) : ""); }
         dialog(new AlertDialog.Builder(act).setTitle(t("Импорт сохранения", "Import a save")).setItems(labels, (d, w) -> {
             String name = saves[w].split("\t")[0];
-            dialog(new AlertDialog.Builder(act).setMessage(t("Импортировать " + name + "?\nТекущее сохранение сначала экспортируется (…-before-import), игра закроется — запустите её снова.",
-                "Import " + name + "?\nThe current save is exported first (…-before-import), then the game closes: start it again."))
+            dialog(new AlertDialog.Builder(act).setMessage(t("Импортировать " + name + "?
+Текущее сохранение сначала экспортируется (…-before-import), игра закроется — запустите её снова.",
+                "Import " + name + "?
+The current save is exported first (…-before-import), then the game closes: start it again."))
                 .setPositiveButton(t("Импорт", "Import"), (d2, w2) -> {
                     String err = s.requestImport(name);
                     if (err != null) { menu.setNote(t("Не вышло: ", "Failed: ") + err); return; }
