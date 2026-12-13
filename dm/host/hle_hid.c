@@ -1022,6 +1022,50 @@ static void six_trace(const SixAxisState *s, uint32_t h, int why) {
         reads = 0; peak[0] = peak[1] = peak[2] = 0; t0 = t;
     }
 }
+#ifdef DM_GAME_BL2
+static struct {
+    double px, py;
+    uint64_t t_read;
+} g_bl2_tl;
+
+int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
+    const char *e = getenv("DM_TOUCH_LOOK");
+    if (e && !strcmp(e, "stick")) return 0;
+    pthread_mutex_lock(&g_six_mu);
+    uint64_t now = now_ns();
+    if (!g_bl2_tl.t_read || now - g_bl2_tl.t_read > 250000000ull) {
+        g_bl2_tl.px = g_bl2_tl.py = 0;
+    }
+    g_bl2_tl.px += (double)dx_dp * k;
+    g_bl2_tl.py += (double)dy_dp * k;
+    pthread_mutex_unlock(&g_six_mu);
+    return 1;
+}
+
+static void bl2_tl_apply(SixAxisState *s, int why) {
+    pthread_mutex_lock(&g_six_mu);
+    double px = g_bl2_tl.px, py = g_bl2_tl.py;
+    g_bl2_tl.px = g_bl2_tl.py = 0;
+    g_bl2_tl.t_read = now_ns();
+    pthread_mutex_unlock(&g_six_mu);
+
+    if (why == 2 || why == 3) {
+        static int64_t smp;
+        s->delta_ns = 5000000;
+        s->sampling = ++smp;
+        s->attributes = 1;
+        s->acc[2] = -1.0f;
+        s->dir[0] = s->dir[4] = s->dir[8] = 1.0f;
+    }
+    s->gyro[0] = s->gyro[1] = s->gyro[2] = 0.0f;
+
+    const float BL2_GYRO_SCALE = 1.8f;
+    if (px != 0.0 || py != 0.0) {
+        s->gyro[2] = (float)(-px * BL2_GYRO_SCALE);
+        s->gyro[0] = (float)(-py * BL2_GYRO_SCALE);
+    }
+}
+#endif
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
           "six-axis sensor handles: two for handheld, one for full key (as on the Switch, also when the phone has no gyroscope: the state then reads zero)",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
@@ -1037,7 +1081,14 @@ HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS
 }
 HLE_FORCE("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", "six-axis sensor: the front end samples while the app is in front", void, h_hid_SixStart, const uint32_t *h) { (void)h; }
 HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six-axis sensor: never at rest (the phone's gyro keeps sampling)", bool, h_hid_SixAtRest, const uint32_t *h) { (void)h; return false; }
-HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor state: the phone's gyroscope / accelerometer", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) { six_gate(); int why = six_fill(s, *h); six_trace(s, *h, why); }
+HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor state: the phone's gyroscope / accelerometer", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) {
+    six_gate();
+    int why = six_fill(s, *h);
+#ifdef DM_GAME_BL2
+    bl2_tl_apply(s, why);
+#endif
+    six_trace(s, *h, why);
+}
 #endif
 #else   // D2R: unchanged
 // 震动：设备数 0，游戏不会再初始化 / 发送
