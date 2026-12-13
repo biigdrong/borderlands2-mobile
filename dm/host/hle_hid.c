@@ -1054,7 +1054,7 @@ static void bl2_tl_apply(SixAxisState *s, uint32_t h, int why) {
     }
     s->attributes = 3; // IsConnected | IsInterpolated
 
-    int is_left = ((h & 0x10000u) == 0 && (h & 0x700u) == 0x200u);
+    int is_left = ((h & 0x10000u) == 0);
 
     pthread_mutex_lock(&g_six_mu);
     double px = 0.0, py = 0.0;
