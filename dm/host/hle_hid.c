@@ -1042,29 +1042,35 @@ int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
     return 1;
 }
 
-static void bl2_tl_apply(SixAxisState *s, int why) {
+static void bl2_tl_apply(SixAxisState *s, uint32_t h, int why) {
+    if (why == 2 || why == 3) {
+        static int64_t smp;
+        s->delta_ns = 5000000;
+        s->sampling = ++smp;
+        s->acc[2] = -1.0f;
+        s->dir[0] = s->dir[4] = s->dir[8] = 1.0f;
+    }
+    s->attributes = 1;
+    s->gyro[0] = s->gyro[1] = s->gyro[2] = 0.0f;
+
+    // In Handheld mode (style 0x2), BL2 polls 0x2001 (Left) then 0x12001 (Right, aiming).
+    // Do not let 0x2001 consume and wipe the swipe delta before 0x12001 reads it!
+    if ((h & 0x10000u) == 0 && (h & 0x700u) == 0x200u) return;
+
     pthread_mutex_lock(&g_six_mu);
     double px = g_bl2_tl.px, py = g_bl2_tl.py;
     g_bl2_tl.px = g_bl2_tl.py = 0;
     g_bl2_tl.t_read = now_ns();
     pthread_mutex_unlock(&g_six_mu);
 
-    if (why == 2 || why == 3) {
-        static int64_t smp;
-        s->delta_ns = 5000000;
-        s->sampling = ++smp;
-        s->attributes = 1;
-        s->acc[2] = -1.0f;
-        s->dir[0] = s->dir[4] = s->dir[8] = 1.0f;
-    }
-    s->gyro[0] = s->gyro[1] = s->gyro[2] = 0.0f;
-
-    const float BL2_GYRO_SCALE = 1.8f;
+    const float BL2_GYRO_SCALE = 2.5f;
     if (px != 0.0 || py != 0.0) {
+        s->gyro[1] = (float)(-px * BL2_GYRO_SCALE);
         s->gyro[2] = (float)(-px * BL2_GYRO_SCALE);
         s->gyro[0] = (float)(-py * BL2_GYRO_SCALE);
     }
 }
+
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
           "six-axis sensor handles: two for handheld, one for full key (as on the Switch, also when the phone has no gyroscope: the state then reads zero)",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
@@ -1083,7 +1089,7 @@ HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six
 HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor state: the phone's gyroscope / accelerometer", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) {
     six_gate();
     int why = six_fill(s, *h);
-    bl2_tl_apply(s, why);
+    bl2_tl_apply(s, *h, why);
     six_trace(s, *h, why);
 }
 #endif
