@@ -1022,7 +1022,7 @@ static void six_trace(const SixAxisState *s, uint32_t h, int why) {
         reads = 0; peak[0] = peak[1] = peak[2] = 0; t0 = t;
     }
 }
-#ifdef DM_GAME_D3
+
 static struct {
     double px, py;
     uint64_t t_read;
@@ -1065,7 +1065,6 @@ static void bl2_tl_apply(SixAxisState *s, int why) {
         s->gyro[0] = (float)(-py * BL2_GYRO_SCALE);
     }
 }
-#endif
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
           "six-axis sensor handles: two for handheld, one for full key (as on the Switch, also when the phone has no gyroscope: the state then reads zero)",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
@@ -1084,9 +1083,7 @@ HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six
 HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor state: the phone's gyroscope / accelerometer", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) {
     six_gate();
     int why = six_fill(s, *h);
-#ifdef DM_GAME_D3
     bl2_tl_apply(s, why);
-#endif
     six_trace(s, *h, why);
 }
 #endif
