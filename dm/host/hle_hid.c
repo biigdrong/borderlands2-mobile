@@ -1028,7 +1028,7 @@ static struct {
     uint64_t t_read;
 } g_bl2_tl;
 
-int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
+__attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
     const char *e = getenv("DM_TOUCH_LOOK");
     if (e && !strcmp(e, "stick")) return 0;
     pthread_mutex_lock(&g_six_mu);
@@ -1050,7 +1050,7 @@ static void bl2_tl_apply(SixAxisState *s, uint32_t h, int why) {
         s->acc[2] = -1.0f;
         s->dir[0] = s->dir[4] = s->dir[8] = 1.0f;
     }
-    s->attributes = 1;
+    s->attributes = 3;
     s->gyro[0] = s->gyro[1] = s->gyro[2] = 0.0f;
 
     // In Handheld mode (style 0x2), BL2 polls 0x2001 (Left) then 0x12001 (Right, aiming).
