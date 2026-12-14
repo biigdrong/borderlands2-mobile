@@ -83,22 +83,32 @@ jobs:
           __attribute__((constructor)) static void k_exp_reg(void) { dm_derived_register(k_exp_load); }
           EOF
           ls -l ci-gen
-          
+
       - name: Restore fixed debug keystore
+        id: ks
         env:
           KEY_B64: ${{ secrets.DM_DEBUG_KEYSTORE_B64 }}
         run: |
           mkdir -p ~/.android
           if [ -n "$KEY_B64" ]; then
             printf '%s' "$KEY_B64" | base64 -d > ~/.android/debug.keystore
+            echo "created=false" >> "$GITHUB_OUTPUT"
           else
             keytool -genkeypair -v -keystore ~/.android/debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            base64 -w 0 ~/.android/debug.keystore > keystore-b64.txt
+            echo "created=true" >> "$GITHUB_OUTPUT"
           fi
           ls -l ~/.android/debug.keystore
 
+      - name: Upload generated keystore Base64 (one-time)
+        if: steps.ks.outputs.created == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore-b64
+          path: keystore-b64.txt
 
       - name: Build debug APK
         run: |
