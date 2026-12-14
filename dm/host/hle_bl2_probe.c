@@ -1679,15 +1679,20 @@ static void bl2_apply_direct_touch_look(void) {
 
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
 
+    // Normalize 0..65535 into signed -32768..+32767 so crossing 0 downward never wraps to +65535!
+    int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
+    int32_t cur_y = rot[1];
+
     // Once both Pitch and Yaw are non-zero, also capture every mirror copy in PlayerController
-    if (!g_mirrors_done && rot[0] != 0 && rot[1] != 0) {
+    if (!g_mirrors_done && cur_p != 0 && cur_y != 0) {
         g_mirrors_done = 1;
         for (int off = 0xb0; off <= 0x600; off += 4) {
             int32_t v = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off);
-            if (v == rot[0] && g_num_pitch < 8) {
+            int32_t vp = (int32_t)(int16_t)(v & 0xFFFF);
+            if (vp == cur_p && g_num_pitch < 8) {
                 g_pitch_offs[g_num_pitch++] = off;
                 cheat_log("[bl2-rot] PITCH copy @+0x%x (%d)", off, v);
-            } else if (v == rot[1] && g_num_yaw < 8) {
+            } else if (v == cur_y && g_num_yaw < 8) {
                 g_yaw_offs[g_num_yaw++] = off;
                 cheat_log("[bl2-rot] YAW copy @+0x%x (%d)", off, v);
             }
@@ -1695,10 +1700,10 @@ static void bl2_apply_direct_touch_look(void) {
     }
 
     const double UROT_SCALE = 150000.0;
-    int32_t pitch = rot[0] - (int32_t)(dy * UROT_SCALE);
+    int32_t pitch = cur_p - (int32_t)(dy * UROT_SCALE);
     if (pitch > 16000)  pitch = 16000;
     if (pitch < -16000) pitch = -16000;
-    int32_t yaw = rot[1] + (int32_t)(dx * UROT_SCALE);
+    int32_t yaw = cur_y + (int32_t)(dx * UROT_SCALE);
 
     for (int k = 0; k < g_num_pitch; k++) {
         *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_pitch_offs[k]) = pitch;
@@ -1707,6 +1712,7 @@ static void bl2_apply_direct_touch_look(void) {
         *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_yaw_offs[k]) = yaw;
     }
 }
+
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
