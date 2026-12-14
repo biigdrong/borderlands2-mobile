@@ -1630,8 +1630,10 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
+extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
+
 static int g_turn_off = -1, g_lookup_off = -1;
-static uint64_t g_input_cls;
+static uint64_t g_input_cls, g_input_inst;
 
 static void bl2_find_turn_offsets(void) {
     for (int32_t i = 0; i < g_gobj_num; i++) {
@@ -1639,53 +1641,58 @@ static void bl2_find_turn_offsets(void) {
         if (o < 0x1000000000ull || o >= 0x1a00000000ull) continue;
         int esz = (int)rd32(o + 0x6c);
         int off = (int)rd32(o + 0x7c);
-        if (esz != 4 || off <= 0 || off > 0x2000) continue;
+        if (esz != 4 || off < 0x100 || off > 0x2000) continue;
 
         if (cheat_name_is(o, "aTurn")) {
             g_turn_off = off;
             g_input_cls = rd64(o + 0x40);
-            cheat_log("[bl2-rot] FOUND aTurn @+0x%x owner=0x%llx", g_turn_off, (unsigned long long)g_input_cls);
+            cheat_log("[bl2-rot] LOCKED aTurn @+0x%x owner=0x%llx", g_turn_off, (unsigned long long)g_input_cls);
         } else if (cheat_name_is(o, "aLookUp")) {
             g_lookup_off = off;
             if (!g_input_cls) g_input_cls = rd64(o + 0x40);
-            cheat_log("[bl2-rot] FOUND aLookUp @+0x%x owner=0x%llx", g_lookup_off, (unsigned long long)g_input_cls);
+            cheat_log("[bl2-rot] LOCKED aLookUp @+0x%x owner=0x%llx", g_lookup_off, (unsigned long long)g_input_cls);
         }
-    }
-    if (g_turn_off <= 0 || g_lookup_off <= 0) {
-        cheat_log("[bl2-rot] aTurn/aLookUp not found (turn=%d lookup=%d)", g_turn_off, g_lookup_off);
     }
 }
 
-static void bl2_apply_direct_touch_look(void *o) {
-    if (!o || !dm_touch_look_drain || g_turn_off <= 0 || g_lookup_off <= 0) return;
+static void bl2_apply_direct_touch_look(void) {
+    if (!dm_touch_look_drain || g_turn_off <= 0 || g_lookup_off <= 0 || !g_input_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
-
-    uint64_t obj = (uint64_t)(uintptr_t)o;
-    if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) return;
-
-    uint64_t cls = rd64(obj + 0x50);
-    if (cls < 0x1000000000ull || cls >= 0x1a00000000ull) return;
-
-    int is_input = 0;
-    for (uint64_t c = cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
-        if (c == g_input_cls) { is_input = 1; break; }
-    }
-    if (!is_input) return;
 
     double dx = 0.0, dy = 0.0;
     dm_touch_look_drain(&dx, &dy);
     if (dx == 0.0 && dy == 0.0) return;
 
+    if (!g_input_inst && g_gobj_sym) {
+        g_gobj_data = rd64(g_gobj_sym);
+        g_gobj_num = rd32(g_gobj_sym + 8);
+        for (int32_t i = 0; i < g_gobj_num; i++) {
+            uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
+            if (o < 0x1000000000ull || o >= 0x1a00000000ull) continue;
+            uint64_t cls = rd64(o + 0x50);
+            for (uint64_t c = cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
+                if (c == g_input_cls) {
+                    // Skip Default__ class object (Outer is Package, live instance Outer is PlayerController)
+                    uint64_t outer = rd64(o + 0x40);
+                    uint64_t ocls = (outer >= 0x1000000000ull && outer < 0x1a00000000ull) ? rd64(outer + 0x50) : 0;
+                    if (ocls && ocls != cls) { g_input_inst = o; break; }
+                }
+            }
+            if (g_input_inst) break;
+        }
+    }
+    if (!g_input_inst) return;
+
     const float UINPUT_SCALE = 1800.0f;
-    *(volatile float *)(uintptr_t)(obj + g_turn_off)   += (float)(dx * UINPUT_SCALE);
-    *(volatile float *)(uintptr_t)(obj + g_lookup_off) -= (float)(dy * UINPUT_SCALE);
+    *(volatile float *)(uintptr_t)(g_input_inst + g_turn_off)   += (float)(dx * UINPUT_SCALE);
+    *(volatile float *)(uintptr_t)(g_input_inst + g_lookup_off) -= (float)(dy * UINPUT_SCALE);
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
-    bl2_apply_direct_touch_look(o);
+    bl2_apply_direct_touch_look();
     g_pe_orig(o, f, p, r);
 }
 
