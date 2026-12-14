@@ -1025,76 +1025,25 @@ static void six_trace(const SixAxisState *s, uint32_t h, int why) {
 
 static struct {
     double px, py;
-    double yaw, pitch;
-    uint64_t t_read;
-    uint64_t t_swipe;
 } g_bl2_tl;
 
 __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
     const char *e = getenv("DM_TOUCH_LOOK");
     if (e && !strcmp(e, "stick")) return 0;
     pthread_mutex_lock(&g_six_mu);
-    uint64_t now = now_ns();
-    if (!g_bl2_tl.t_read || now - g_bl2_tl.t_read > 250000000ull) {
-        g_bl2_tl.px = g_bl2_tl.py = 0;
-    }
     g_bl2_tl.px += (double)dx_dp * k;
     g_bl2_tl.py += (double)dy_dp * k;
-    g_bl2_tl.t_swipe = now;
     pthread_mutex_unlock(&g_six_mu);
     return 1;
 }
 
-static void bl2_tl_apply(SixAxisState *s, uint32_t h, int why) {
-    static int64_t smp;
-    if (why == 2 || why == 3) {
-        s->delta_ns = 5000000;
-        s->sampling = ++smp;
-        s->acc[2] = -1.0f;
-    }
-    s->attributes = 3; // IsConnected | IsInterpolated
-
-    int is_left = ((h & 0x10000u) == 0);
-
+void dm_touch_look_drain(double *out_dx, double *out_dy) {
     pthread_mutex_lock(&g_six_mu);
-    double px = 0.0, py = 0.0;
-    if (!is_left) {
-        px = g_bl2_tl.px;
-        py = g_bl2_tl.py;
-        g_bl2_tl.px = g_bl2_tl.py = 0;
-        g_bl2_tl.t_read = now_ns();
-        const double BL2_TURN_SCALE = 12.0; // radians per tilt-second
-        g_bl2_tl.yaw   -= px * BL2_TURN_SCALE;
-        g_bl2_tl.pitch -= py * BL2_TURN_SCALE;
-    }
-    double yaw = g_bl2_tl.yaw;
-    double pitch = g_bl2_tl.pitch;
+    *out_dx = g_bl2_tl.px;
+    *out_dy = g_bl2_tl.py;
+    g_bl2_tl.px = 0.0;
+    g_bl2_tl.py = 0.0;
     pthread_mutex_unlock(&g_six_mu);
-
-    // 1. Angular velocity (rev/s)
-    const float BL2_GYRO_SCALE = 2.5f;
-    s->gyro[0] = (float)(-py * BL2_GYRO_SCALE);
-    s->gyro[1] = (float)(-px * BL2_GYRO_SCALE);
-    s->gyro[2] = (float)(-px * BL2_GYRO_SCALE);
-
-    // 2. Cumulative angle (revolutions)
-    const double INV_2PI = 0.15915494309189535;
-    s->angle[0] = (float)(pitch * INV_2PI);
-    s->angle[1] = (float)(yaw   * INV_2PI);
-    s->angle[2] = (float)(yaw   * INV_2PI);
-
-    // 3. 3x3 Orientation Matrix (dir) from yaw & pitch
-    float cy = cosf((float)yaw),   sy = sinf((float)yaw);
-    float cp = cosf((float)pitch), sp = sinf((float)pitch);
-    s->dir[0] = cy;       s->dir[1] = sy * sp;  s->dir[2] = sy * cp;
-    s->dir[3] = 0.0f;     s->dir[4] = cp;       s->dir[5] = -sp;
-    s->dir[6] = -sy;      s->dir[7] = cy * sp;  s->dir[8] = cy * cp;
-}
-
-int dm_touch_look_active(void) {
-    uint64_t now = now_ns();
-    return (g_bl2_tl.px != 0.0 || g_bl2_tl.py != 0.0 ||
-            (g_bl2_tl.t_swipe && now - g_bl2_tl.t_swipe < 40000000ull));
 }
 
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
@@ -1115,7 +1064,6 @@ HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six
 HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor state: the phone's gyroscope / accelerometer", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) {
     six_gate();
     int why = six_fill(s, *h);
-    bl2_tl_apply(s, *h, why);
     six_trace(s, *h, why);
 }
 #endif

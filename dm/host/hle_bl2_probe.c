@@ -1628,11 +1628,12 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-extern int dm_touch_look_active(void) __attribute__((weak));
+extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
-static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
-    (void)f; (void)p;
-    if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
+static int g_rot_off = -1;
+
+static void bl2_apply_direct_touch_look(void *o) {
+    if (!o || !dm_touch_look_drain || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
 
     uint64_t obj = (uint64_t)(uintptr_t)o;
     if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) return;
@@ -1645,24 +1646,34 @@ static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
 
     char cnm[64] = "";
     if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) return;
+    if (!strstr(cnm, "WillowPlayerController")) return;
 
-    if (strstr(cnm, "WillowPlayerController")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // Aim Assist always ON
-    } else if (strstr(cnm, "WillowPlayerInput")) {
-        volatile uint32_t *wp = (volatile uint32_t *)(uintptr_t)(obj + 0x1e8);
-        if (dm_touch_look_active && dm_touch_look_active()) {
-            *wp |= 0x00000240u;  // 1:1 touch swipe ON while finger moves
-        } else {
-            *wp &= ~0x00000240u; // Aim Assist active whenever finger stops / ADS snap
-        }
+    if (g_rot_off < 0) {
+        int esz = 0;
+        g_rot_off = prop_off(cls, "Rotation", &esz);
+        if (g_rot_off > 0) cheat_log("[bl2-rot] resolved WillowPlayerController.Rotation @+0x%x (esz=%d)", g_rot_off, esz);
     }
+    if (g_rot_off <= 0) return;
+
+    double dx = 0.0, dy = 0.0;
+    dm_touch_look_drain(&dx, &dy);
+    if (dx == 0.0 && dy == 0.0) return;
+
+    // Unreal Engine 3 FRotator: int32 Pitch (+0), int32 Yaw (+4), int32 Roll (+8); 65536 = 360 deg
+    const double UROT_SCALE = 140000.0;
+    volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(obj + g_rot_off);
+    int32_t pitch = rot[0] - (int32_t)(dy * UROT_SCALE);
+    if (pitch > 16000)  pitch = 16000;  // clamp ~88 deg up
+    if (pitch < -16000) pitch = -16000; // clamp ~88 deg down
+    rot[0] = pitch;
+    rot[1] = rot[1] + (int32_t)(dx * UROT_SCALE);
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
-    bl2_intercept_aim_and_motion(o, f, p);
+    bl2_apply_direct_touch_look(o);
     g_pe_orig(o, f, p, r);
 }
 
