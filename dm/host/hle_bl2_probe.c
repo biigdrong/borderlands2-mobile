@@ -1620,46 +1620,6 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-static int g_gyro_code_scanned;
-
-static void bl2_scan_gyro_checks(void) {
-    if (g_gyro_code_scanned) return;
-    g_gyro_code_scanned = 1;
-
-    // Scan the loaded main executable segment for LDR Wt, [Xn, #0x1e8] (0xb941e800 mask 0xffc00000)
-    // followed within 4 instructions by TBNZ/TBZ on bit 6 or bit 9, or TST #0x40 / #0x200
-    uintptr_t pe = (uintptr_t)g_pe_orig;
-    if (!pe) return;
-    uintptr_t start = (pe & ~(uintptr_t)0xfff) - 0x600000;
-    uintptr_t end   = start + 0x3800000;
-
-    int found = 0;
-    for (uintptr_t p = start; p + 20 < end; p += 4) {
-        uint32_t ins = *(const uint32_t *)p;
-        if ((ins & 0xffc00000u) != 0xb941e800u) continue; // LDR Wt, [Xn, #0x1e8]
-        uint32_t rt = ins & 0x1fu;
-        for (int k = 1; k <= 5; k++) {
-            uint32_t ins2 = *(const uint32_t *)(p + k * 4);
-            // Check TBNZ/TBZ Wt, #bit, label  ((ins2 & 0x7e000000) == 0x36000000)
-            if ((ins2 & 0x7e000000u) == 0x36000000u && (ins2 & 0x1fu) == rt) {
-                uint32_t bit = ((ins2 >> 19) & 0x1fu) | ((ins2 >> 26) & 0x20u);
-                if (bit == 6 || bit == 9) {
-                    cheat_log("[bl2-patch] site %d: ldr@0x%lx branch@0x%lx ins=0x%08x bit=%u",
-                              found, (unsigned long)(p - start), (unsigned long)(p + k * 4 - start), ins2, bit);
-                    found++;
-                }
-            }
-            // Also check ANDS/TST Wzr, Wt, #imm ((ins2 & 0x7fe0001f) == 0x7200001f)
-            if ((ins2 & 0x7fe0001fu) == 0x7200001fu && ((ins2 >> 5) & 0x1fu) == rt) {
-                cheat_log("[bl2-patch] site %d (tst): ldr@0x%lx tst@0x%lx ins=0x%08x next=0x%08x",
-                          found, (unsigned long)(p - start), (unsigned long)(p + k * 4 - start), ins2, *(const uint32_t *)(p + (k + 1) * 4));
-                found++;
-            }
-        }
-    }
-    cheat_log("[bl2-patch] scan complete: found=%d", found);
-}
-
 static uint32_t g_aim_fn_seen[64];
 static int g_aim_fn_pos;
 static int g_aim_fn_logged;
