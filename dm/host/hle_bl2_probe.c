@@ -1621,11 +1621,13 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 }
 
 static int g_ui_log_cnt;
+static uint32_t g_last_pe_idx[64];
+static int g_last_pe_pos;
 
 static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
 
-    // 1. Keep runtime flags ON by default on boot
+    // Keep runtime flags ON in memory
     uint64_t obj = (uint64_t)(uintptr_t)o;
     uint64_t cls = rd64(obj + 0x50);
     if (cls) {
@@ -1639,26 +1641,33 @@ static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
         }
     }
 
-    // 2. Intercept Menu UI ProcessEvent callbacks before they turn the other option OFF
-    if (!f) return;
+    if (!f || g_ui_log_cnt >= 80) return;
     uint64_t fn = (uint64_t)(uintptr_t)f;
-    char fnm[96] = "";
-    if (!names_get((uint64_t)(rd32(fn + 0x48) - g_cheat_off), fnm, sizeof fnm)) return;
+    uint32_t idx = (uint32_t)(rd32(fn + 0x48) - g_cheat_off);
 
-    int is_aim  = bl2_name_has_ci(fnm, "AutoAim") || bl2_name_has_ci(fnm, "AimAssist");
-    int is_gyro = bl2_name_has_ci(fnm, "UseGyro") || bl2_name_has_ci(fnm, "Gyro") || bl2_name_has_ci(fnm, "Motion");
-    if (!is_aim && !is_gyro) return;
-    if (bl2_name_has_ci(fnm, "Sensitiv") || bl2_name_has_ci(fnm, "Scale") || bl2_name_has_ci(fnm, "Invert")) return;
-
-    uint32_t before = p ? rd32((uint64_t)(uintptr_t)p) : 0;
-    // If the UI tries to pass 0 (false) to a setter/toggle, force it to 1 (true)
-    if (p && before == 0 && (bl2_name_has_ci(fnm, "Set") || bl2_name_has_ci(fnm, "Enable") || bl2_name_has_ci(fnm, "Toggle") || bl2_name_has_ci(fnm, "On"))) {
-        *(volatile uint32_t *)(uintptr_t)p = 1u;
+    // Deduplicate recent function indices so Tick/Update spam does not flood the log
+    for (int i = 0; i < 64; i++) {
+        if (g_last_pe_idx[i] == idx) return;
     }
+    g_last_pe_idx[g_last_pe_pos & 63] = idx;
+    g_last_pe_pos++;
 
-    if (g_ui_log_cnt < 40) {
+    char fnm[96] = "";
+    if (!names_get(idx, fnm, sizeof fnm)) return;
+    if (bl2_name_has_ci(fnm, "Tick") || bl2_name_has_ci(fnm, "Timer") || bl2_name_has_ci(fnm, "Anim")) return;
+
+    if (bl2_name_has_ci(fnm, "Option") ||
+        bl2_name_has_ci(fnm, "Setting") ||
+        bl2_name_has_ci(fnm, "Profile") ||
+        bl2_name_has_ci(fnm, "Gameplay") ||
+        bl2_name_has_ci(fnm, "Toggle") ||
+        bl2_name_has_ci(fnm, "Slider") ||
+        bl2_name_has_ci(fnm, "Select")) {
+        uint32_t p0 = p ? rd32((uint64_t)(uintptr_t)p) : 0;
+        uint32_t p1 = p ? rd32((uint64_t)(uintptr_t)p + 4) : 0;
+        uint32_t p2 = p ? rd32((uint64_t)(uintptr_t)p + 8) : 0;
+        cheat_log("[bl2-ui] fn=%s p0=0x%x p1=0x%x p2=0x%x", fnm, p0, p1, p2);
         g_ui_log_cnt++;
-        cheat_log("[bl2-ui] fn=%s p0: 0x%x -> 0x%x", fnm, before, p ? rd32((uint64_t)(uintptr_t)p) : 0);
     }
 }
 
