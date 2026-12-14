@@ -1634,6 +1634,10 @@ static uint64_t g_pc_cls, g_pc_inst;
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
+static double g_smooth_dx, g_smooth_dy;
+static double g_rem_p, g_rem_y;
+static int g_cam_off = -1, g_cam_fov_off = -1;
+
 static void bl2_find_turn_offsets(void) {
     for (int32_t i = 0; i < g_gobj_num; i++) {
         uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
@@ -1641,47 +1645,40 @@ static void bl2_find_turn_offsets(void) {
         if (!g_pc_cls && cheat_name_is(o, "WillowPlayerController") && cheat_has_member(o)) {
             g_pc_cls = o;
             cheat_log("[bl2-rot] LOCKED WillowPlayerController cls=0x%llx", (unsigned long long)g_pc_cls);
-            break;
+        }
+        int esz = (int)rd32(o + 0x6c);
+        int off = (int)rd32(o + 0x7c);
+        if (g_cam_off < 0 && esz == 8 && off >= 0x200 && off < 0x1000 && cheat_name_is(o, "PlayerCamera")) {
+            g_cam_off = off;
+            cheat_log("[bl2-rot] LOCKED PlayerCamera @+0x%x", g_cam_off);
+        } else if (g_cam_fov_off < 0 && esz == 4 && off >= 0x100 && off < 0x1000 && cheat_name_is(o, "FOVAngle")) {
+            g_cam_fov_off = off;
+            cheat_log("[bl2-rot] LOCKED FOVAngle @+0x%x", g_cam_fov_off);
         }
     }
-}
-
-static uint64_t g_last_rot_ns;
-static double g_smooth_dx, g_smooth_dy;
-static double g_rem_p, g_rem_y;
-static int g_cam_off = -1, g_cam_fov_off = -1;
-
-static uint64_t bl2_now_ns(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
 static void bl2_apply_direct_touch_look(void) {
     if (!dm_touch_look_drain || !g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
-    // Pace strictly once per rendered frame (~60 Hz / 15 ms) so pe_hook spam never causes jagged steps
-    uint64_t now = bl2_now_ns();
-    if (g_last_rot_ns && (now - g_last_rot_ns) < 14500000ull) return;
-    g_last_rot_ns = now;
-
     double raw_dx = 0.0, raw_dy = 0.0;
     dm_touch_look_drain(&raw_dx, &raw_dy);
+    if (raw_dx == 0.0 && raw_dy == 0.0) {
+        g_smooth_dx = 0.0;
+        g_smooth_dy = 0.0;
+        return;
+    }
 
-    // COD Mobile-style critically damped frame smoothing (1 step per frame, zero multi-call decay)
-    g_smooth_dx = g_smooth_dx * 0.35 + raw_dx * 0.65;
-    g_smooth_dy = g_smooth_dy * 0.35 + raw_dy * 0.65;
-    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
-    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
-    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
+    // Smooth active swipe samples without frame-phase beat stutter
+    g_smooth_dx = g_smooth_dx * 0.30 + raw_dx * 0.70;
+    g_smooth_dy = g_smooth_dy * 0.30 + raw_dy * 0.70;
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
         g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
         g_mirrors_done  = 0;
-        g_cam_off       = -1;
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
@@ -1700,20 +1697,6 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    // Resolve PlayerCamera -> FOVAngle once for automatic ADS / Sniper zoom sensitivity scaling
-    if (g_cam_off == -1) {
-        g_cam_off = -2;
-        int esz = 0;
-        for (uint64_t c = g_pc_cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
-            int off = prop_off(c, "PlayerCamera", &esz);
-            if (off > 0 && off < 0x1000) {
-                g_cam_off = off;
-                cheat_log("[bl2-rot] LOCKED PlayerCamera @+0x%x", g_cam_off);
-                break;
-            }
-        }
-    }
-
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
     int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
     int32_t cur_y = rot[1];
@@ -1725,10 +1708,8 @@ static void bl2_apply_direct_touch_look(void) {
             int32_t vp = (int32_t)(int16_t)(v & 0xFFFF);
             if (vp == cur_p && g_num_pitch < 8) {
                 g_pitch_offs[g_num_pitch++] = off;
-                cheat_log("[bl2-rot] PITCH copy @+0x%x (%d)", off, v);
             } else if (v == cur_y && g_num_yaw < 8) {
                 g_yaw_offs[g_num_yaw++] = off;
-                cheat_log("[bl2-rot] YAW copy @+0x%x (%d)", off, v);
             }
         }
     }
@@ -1740,29 +1721,15 @@ static void bl2_apply_direct_touch_look(void) {
         urot_scale = (v > 0.0) ? v : 55000.0;
     }
 
-    // Scale sensitivity automatically when zoomed in (PlayerCamera.FOVAngle / 90.0)
+    // Scale sensitivity by live sniper/ADS FOV (PlayerCamera.FOVAngle / 85.0)
     double fov_mult = 1.0;
-    if (g_cam_off > 0) {
+    if (g_cam_off > 0 && g_cam_fov_off > 0) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
         if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
-            if (g_cam_fov_off == -1) {
-                g_cam_fov_off = -2;
-                int esz = 0;
-                uint64_t ccls = rd64(cam + 0x50);
-                for (uint64_t c = ccls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
-                    int off = prop_off(c, "FOVAngle", &esz);
-                    if (off > 0 && off < 0x1000 && esz == 4) {
-                        g_cam_fov_off = off;
-                        cheat_log("[bl2-rot] LOCKED PlayerCamera.FOVAngle @+0x%x", g_cam_fov_off);
-                        break;
-                    }
-                }
-            }
-            if (g_cam_fov_off > 0) {
-                float fov = *(volatile float *)(uintptr_t)(cam + g_cam_fov_off);
-                if (fov > 5.0f && fov < 140.0f) {
-                    fov_mult = (double)fov / 90.0;
-                }
+            float fov = *(volatile float *)(uintptr_t)(cam + g_cam_fov_off);
+            if (fov > 5.0f && fov < 140.0f) {
+                fov_mult = (double)fov / 85.0;
+                if (fov < 50.0f) fov_mult *= 0.65; // extra precision for sniper scopes
             }
         }
     }
