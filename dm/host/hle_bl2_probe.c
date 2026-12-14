@@ -1620,19 +1620,45 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-static void bl2_force_aim_and_motion(void *o) {
+static int g_ui_log_cnt;
+
+static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
+
+    // 1. Keep runtime flags ON by default on boot
     uint64_t obj = (uint64_t)(uintptr_t)o;
     uint64_t cls = rd64(obj + 0x50);
-    if (!cls) return;
+    if (cls) {
+        char cnm[64] = "";
+        if (names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) {
+            if (strstr(cnm, "WillowPlayerController")) {
+                *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled
+            } else if (strstr(cnm, "WillowPlayerInput")) {
+                *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro
+            }
+        }
+    }
 
-    char cnm[64] = "";
-    if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) return;
+    // 2. Intercept Menu UI ProcessEvent callbacks before they turn the other option OFF
+    if (!f) return;
+    uint64_t fn = (uint64_t)(uintptr_t)f;
+    char fnm[96] = "";
+    if (!names_get((uint64_t)(rd32(fn + 0x48) - g_cheat_off), fnm, sizeof fnm)) return;
 
-    if (strstr(cnm, "WillowPlayerController")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled = true
-    } else if (strstr(cnm, "WillowPlayerInput")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro = true
+    int is_aim  = bl2_name_has_ci(fnm, "AutoAim") || bl2_name_has_ci(fnm, "AimAssist");
+    int is_gyro = bl2_name_has_ci(fnm, "UseGyro") || bl2_name_has_ci(fnm, "Gyro") || bl2_name_has_ci(fnm, "Motion");
+    if (!is_aim && !is_gyro) return;
+    if (bl2_name_has_ci(fnm, "Sensitiv") || bl2_name_has_ci(fnm, "Scale") || bl2_name_has_ci(fnm, "Invert")) return;
+
+    uint32_t before = p ? rd32((uint64_t)(uintptr_t)p) : 0;
+    // If the UI tries to pass 0 (false) to a setter/toggle, force it to 1 (true)
+    if (p && before == 0 && (bl2_name_has_ci(fnm, "Set") || bl2_name_has_ci(fnm, "Enable") || bl2_name_has_ci(fnm, "Toggle") || bl2_name_has_ci(fnm, "On"))) {
+        *(volatile uint32_t *)(uintptr_t)p = 1u;
+    }
+
+    if (g_ui_log_cnt < 40) {
+        g_ui_log_cnt++;
+        cheat_log("[bl2-ui] fn=%s p0: 0x%x -> 0x%x", fnm, before, p ? rd32((uint64_t)(uintptr_t)p) : 0);
     }
 }
 
@@ -1640,7 +1666,7 @@ static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
-    bl2_force_aim_and_motion(o);
+    bl2_intercept_aim_and_motion(o, f, p);
     g_pe_orig(o, f, p, r);
 }
 
