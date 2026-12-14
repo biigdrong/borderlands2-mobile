@@ -1627,7 +1627,8 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     }
     return 0;
 }
-static int g_ctrl_rot_off = -1;
+static int g_pitch_offs[8], g_num_pitch;
+static int g_yaw_offs[8], g_num_yaw;
 static uint64_t g_pc_cls, g_pc_inst;
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
@@ -1654,7 +1655,8 @@ static void bl2_apply_direct_touch_look(void) {
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
-        g_ctrl_rot_off = -1;
+        g_num_pitch = 0;
+        g_num_yaw = 0;
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
@@ -1675,15 +1677,18 @@ static void bl2_apply_direct_touch_look(void) {
 
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
 
-    // Find ControlRotation once when Pitch and Yaw are both non-zero (never matches zeroed pointers!)
-    if (g_ctrl_rot_off < 0 && rot[0] != 0 && rot[1] != 0) {
-        for (int off = 0xb0; off <= 0x500; off += 4) {
-            int32_t p = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off);
-            int32_t y = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off + 4);
-            if (p == rot[0] && y == rot[1]) {
-                g_ctrl_rot_off = off;
-                cheat_log("[bl2-rot] FOUND ControlRotation @+0x%x (p=%d y=%d)", off, p, y);
-                break;
+    // Collect ALL pitch and yaw copies in PlayerController once both angles are non-zero
+    if (g_num_pitch == 0 && rot[0] != 0 && rot[1] != 0) {
+        g_pitch_offs[g_num_pitch++] = 0xa4;
+        g_yaw_offs[g_num_yaw++]     = 0xa8;
+        for (int off = 0xb0; off <= 0x600; off += 4) {
+            int32_t v = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off);
+            if (v == rot[0] && g_num_pitch < 8) {
+                g_pitch_offs[g_num_pitch++] = off;
+                cheat_log("[bl2-rot] PITCH copy @+0x%x (%d)", off, v);
+            } else if (v == rot[1] && g_num_yaw < 8) {
+                g_yaw_offs[g_num_yaw++] = off;
+                cheat_log("[bl2-rot] YAW copy @+0x%x (%d)", off, v);
             }
         }
     }
@@ -1694,15 +1699,13 @@ static void bl2_apply_direct_touch_look(void) {
     if (pitch < -16000) pitch = -16000;
     int32_t yaw = rot[1] + (int32_t)(dx * UROT_SCALE);
 
-    rot[0] = pitch;
-    rot[1] = yaw;
-    if (g_ctrl_rot_off > 0) {
-        volatile int32_t *crot = (volatile int32_t *)(uintptr_t)(g_pc_inst + g_ctrl_rot_off);
-        crot[0] = pitch;
-        crot[1] = yaw;
+    for (int k = 0; k < g_num_pitch; k++) {
+        *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_pitch_offs[k]) = pitch;
+    }
+    for (int k = 0; k < g_num_yaw; k++) {
+        *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_yaw_offs[k]) = yaw;
     }
 }
-
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
