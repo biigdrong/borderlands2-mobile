@@ -247,10 +247,9 @@ final class FrontMenu implements PauseMenu.Listener {
         for (int i = 0; i < saves.length; i++) { String[] f = saves[i].split("\t"); labels[i] = f[0] + (f.length > 2 ? String.format(Locale.ROOT, "  (%s %s, %.1f MB)", f[1], t("файл.", "files"), Long.parseLong(f[2]) / 1048576.0) : ""); }
         dialog(new AlertDialog.Builder(act).setTitle(t("Импорт сохранения", "Import a save")).setItems(labels, (d, w) -> {
             String name = saves[w].split("\t")[0];
-            dialog(new AlertDialog.Builder(act).setMessage(t("Импортировать " + name + "?
-Текущее сохранение сначала экспортируется (…-before-import), игра закроется — запустите её снова.",
-                "Import " + name + "?
-The current save is exported first (…-before-import), then the game closes: start it again."))
+            dialog(new AlertDialog.Builder(act).setMessage(t(
+                "Импортировать " + name + "?\nТекущее сохранение сначала экспортируется (...-before-import), игра закроется — запустите её снова.",
+                "Import " + name + "?\nThe current save is exported first (...-before-import), then the game closes; start it again."))
                 .setPositiveButton(t("Импорт", "Import"), (d2, w2) -> {
                     String err = s.requestImport(name);
                     if (err != null) { menu.setNote(t("Не вышло: ", "Failed: ") + err); return; }
