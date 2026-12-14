@@ -1662,9 +1662,9 @@ static void bl2_apply_direct_touch_look(void) {
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
-            for (int32_t i = 0; i < g_gobj_num; i++) {
+        for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
                 uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
-                if (o <= 0x108b000000ull || o >= 0x1a00000000ull) continue;
+                if (o < 0x108c000000ull || o >= 0x1a00000000ull) continue;
                 if (rd64(o + 0x50) != g_pc_cls) continue;
                 if (cheat_name_is(o, "Default__WillowPlayerController")) continue;
                 uint64_t outer = rd64(o + 0x40);
