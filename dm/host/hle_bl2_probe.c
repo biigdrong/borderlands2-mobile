@@ -1620,6 +1620,27 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
+static int g_aim_off = -1, g_gyro_off = -1;
+static uint32_t g_aim_mask, g_gyro_mask;
+static int g_aim_resolved;
+
+static int bl2_prop_off_and_mask(uint64_t cls, const char *pname, uint32_t *out_mask) {
+    for (uint64_t c = cls; c && c >= 0x1000000000ull && c < 0x2000000000ull; c = rd64(c + 0x38)) {
+        for (uint64_t f = rd64(c + 0x58); f && f >= 0x1000000000ull && f < 0x2000000000ull; f = rd64(f + 0x38)) {
+            char fn[80] = "";
+            if (!names_get((uint64_t)(rd32(f + 0x48) - g_cheat_off), fn, sizeof fn)) continue;
+            if (strcmp(fn, pname) != 0) continue;
+            int off = (int)rd32(f + 0x7c);
+            uint32_t m = (uint32_t)rd32(f + 0x88);
+            if (off > 0 && off < 0x3000) {
+                if (out_mask) *out_mask = (m ? m : 1u);
+                return off;
+            }
+        }
+    }
+    return -1;
+}
+
 static void bl2_force_aim_and_motion(void *o) {
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
     uint64_t obj = (uint64_t)(uintptr_t)o;
@@ -1630,9 +1651,17 @@ static void bl2_force_aim_and_motion(void *o) {
     if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) return;
 
     if (strstr(cnm, "WillowPlayerController")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 1u; // bAutoAimEnabled
+        if (g_aim_off < 0) {
+            g_aim_off = bl2_prop_off_and_mask(cls, "bAutoAimEnabled", &g_aim_mask);
+            if (g_aim_off > 0) cheat_log("[bl2-aim] resolved bAutoAimEnabled off=0x%x mask=0x%x", g_aim_off, g_aim_mask);
+        }
+        if (g_aim_off > 0) *(volatile uint32_t *)(uintptr_t)(obj + g_aim_off) |= g_aim_mask;
     } else if (strstr(cnm, "WillowPlayerInput")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 1u; // bUseGyro
+        if (g_gyro_off < 0) {
+            g_gyro_off = bl2_prop_off_and_mask(cls, "bUseGyro", &g_gyro_mask);
+            if (g_gyro_off > 0) cheat_log("[bl2-aim] resolved bUseGyro off=0x%x mask=0x%x", g_gyro_off, g_gyro_mask);
+        }
+        if (g_gyro_off > 0) *(volatile uint32_t *)(uintptr_t)(obj + g_gyro_off) |= g_gyro_mask;
     }
 }
 
