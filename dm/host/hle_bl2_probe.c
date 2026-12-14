@@ -1630,7 +1630,7 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
-static int g_turn_off = -1, g_lookup_off = -1, g_in_probed;
+static int g_turn_off = -1, g_lookup_off = -1;
 
 static void bl2_probe_input_floats(uint64_t cls) {
     for (uint64_t c = cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
@@ -1670,11 +1670,6 @@ static void bl2_apply_direct_touch_look(void *o) {
     char cnm[64] = "";
     if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) return;
     if (!strstr(cnm, "WillowPlayerInput")) return;
-
-    if (!g_in_probed) {
-        g_in_probed = 1;
-        bl2_probe_input_floats(cls);
-    }
     if (g_turn_off <= 0 || g_lookup_off <= 0) return;
 
     double dx = 0.0, dy = 0.0;
@@ -1831,10 +1826,25 @@ static int cheat_scan(void) {
     cheat_log("就绪：类 %llx 实例 %llx ProcessEvent %s @ %llx，名字表 %llu 项（偏移 %d）",
               (unsigned long long)cls, (unsigned long long)g_cheat_inst, sn,
               (unsigned long long)pe, (unsigned long long)g_names_n, g_cheat_off);
-    if (!g_cheat_inst) cheat_log("没有 CheatManager 实例：命令要等进入游戏后才会生效");
+    for (int32_t i = 0; i < g_gobj_num; i++) {
+        uint64_t obj = rd64(g_gobj_data + (uint64_t)i * 8);
+        if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) continue;
+        uint64_t cls = rd64(obj + 0x50);
+        if (cls < 0x1000000000ull || cls >= 0x1a00000000ull) continue;
+        uint32_t nidx = rd32(cls + 0x48);
+        if (nidx < (uint32_t)g_cheat_off) continue;
+        char cnm[64] = "";
+        if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) continue;
+        if (strstr(cnm, "WillowPlayerInput")) {
+            bl2_probe_input_floats(cls);
+            break;
+        }
+    }
+        if (!g_cheat_inst) cheat_log("没有 CheatManager 实例：命令要等进入游戏后才会生效");
     __atomic_store_n(&g_cheat_state, 1, __ATOMIC_RELEASE);
     return 1;
 }
+
 // 在出图线程执行一条命令；参数支持单个数字（4 字节）或单个 FString（16 字节）
 static void cheat_run(char *line) {
     for (char *s = line; *s; s++) if (*s == '\n' || *s == '\r') *s = 0;
@@ -1883,7 +1893,7 @@ static void cheat_run(char *line) {
     if (!strcasecmp(sp, "aiprops")) { cheat_aiprops(); return; }
     if (!strcasecmp(sp, "aiprops2")) { cheat_aiprops2(); return; }
     if (!strcasecmp(sp, "aicont")) { cheat_aicont(!strcasecmp(arg, "add")); return; }
-    if (!strcasecmp(sp, "dis")) { cheat_dis(arg); return; }
+       if (!strcasecmp(sp, "dis")) { cheat_dis(arg); return; }
     if (!g_cheat_inst) { cheat_log("%s：没有 CheatManager 实例（先进游戏/读档）", sp); return; }
     uint64_t fn = cheat_find(sp, NULL);
     if (!fn) { cheat_log("%s：没有这个命令", sp); return; }
