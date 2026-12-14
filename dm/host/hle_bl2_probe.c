@@ -1627,48 +1627,42 @@ static int g_last_pe_pos;
 static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
 
-    // Keep runtime flags ON in memory
     uint64_t obj = (uint64_t)(uintptr_t)o;
     uint64_t cls = rd64(obj + 0x50);
-    if (cls) {
-        char cnm[64] = "";
-        if (names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) {
-            if (strstr(cnm, "WillowPlayerController")) {
-                *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled
-            } else if (strstr(cnm, "WillowPlayerInput")) {
-                *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro
-            }
-        }
+    if (!cls) return;
+
+    char cnm[64] = "";
+    if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) return;
+
+    if (strstr(cnm, "WillowPlayerController")) {
+        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled
+    } else if (strstr(cnm, "WillowPlayerInput")) {
+        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro
     }
 
     if (!f || g_ui_log_cnt >= 80) return;
+    if (!bl2_name_has_ci(cnm, "GFx") && !bl2_name_has_ci(cnm, "Menu") && !bl2_name_has_ci(cnm, "Option")) return;
+
     uint64_t fn = (uint64_t)(uintptr_t)f;
     uint32_t idx = (uint32_t)(rd32(fn + 0x48) - g_cheat_off);
+    char fnm[96] = "";
+    if (!names_get(idx, fnm, sizeof fnm)) return;
 
-    // Deduplicate recent function indices so Tick/Update spam does not flood the log
+    if (bl2_name_has_ci(fnm, "Tick") || bl2_name_has_ci(fnm, "Timer") ||
+        bl2_name_has_ci(fnm, "Anim") || bl2_name_has_ci(fnm, "Update") ||
+        bl2_name_has_ci(fnm, "Render") || bl2_name_has_ci(fnm, "Draw")) return;
+
     for (int i = 0; i < 64; i++) {
         if (g_last_pe_idx[i] == idx) return;
     }
     g_last_pe_idx[g_last_pe_pos & 63] = idx;
     g_last_pe_pos++;
 
-    char fnm[96] = "";
-    if (!names_get(idx, fnm, sizeof fnm)) return;
-    if (bl2_name_has_ci(fnm, "Tick") || bl2_name_has_ci(fnm, "Timer") || bl2_name_has_ci(fnm, "Anim")) return;
-
-    if (bl2_name_has_ci(fnm, "Option") ||
-        bl2_name_has_ci(fnm, "Setting") ||
-        bl2_name_has_ci(fnm, "Profile") ||
-        bl2_name_has_ci(fnm, "Gameplay") ||
-        bl2_name_has_ci(fnm, "Toggle") ||
-        bl2_name_has_ci(fnm, "Slider") ||
-        bl2_name_has_ci(fnm, "Select")) {
-        uint32_t p0 = p ? rd32((uint64_t)(uintptr_t)p) : 0;
-        uint32_t p1 = p ? rd32((uint64_t)(uintptr_t)p + 4) : 0;
-        uint32_t p2 = p ? rd32((uint64_t)(uintptr_t)p + 8) : 0;
-        cheat_log("[bl2-ui] fn=%s p0=0x%x p1=0x%x p2=0x%x", fnm, p0, p1, p2);
-        g_ui_log_cnt++;
-    }
+    uint32_t p0 = p ? rd32((uint64_t)(uintptr_t)p) : 0;
+    uint32_t p1 = p ? rd32((uint64_t)(uintptr_t)p + 4) : 0;
+    uint32_t p2 = p ? rd32((uint64_t)(uintptr_t)p + 8) : 0;
+    cheat_log("[bl2-ui] %s.%s p0=0x%x p1=0x%x p2=0x%x", cnm, fnm, p0, p1, p2);
+    g_ui_log_cnt++;
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
