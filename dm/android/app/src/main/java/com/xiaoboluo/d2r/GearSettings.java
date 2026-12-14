@@ -77,10 +77,10 @@ final class GearSettings {
         {"Layout reset", "布局已重置"},
         {"Menu language", "菜单语言"},
     };
-    String t(String ru, String en) {
-        for (String[] z : ZH) if (z[0].equals(en)) return z[1];
+      String t(String ru, String en) {
         return en;
     }
+
     // "<label> (applies immediately)" / "<label> (applies on next launch)", in the locale's own punctuation (gear_label_fmt)
     String when(String label, boolean now) { return s("gear_label_fmt", label, s(now ? "gear_when_now" : "gear_when_next")); }
     String whenKey(String key, boolean now) { return when(s(key), now); }

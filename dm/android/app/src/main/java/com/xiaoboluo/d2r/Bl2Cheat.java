@@ -43,15 +43,15 @@ final class Bl2Cheat {
     // cheat.log 的末尾（原生层往里追加每次执行的结果）
     static String tail(android.app.Activity a, int max) {
         File f = new File(dir(a), LOG);
-        if (!f.isFile()) return "（还没有执行记录）";
+        if (!f.isFile()) return "(No execution logs yet)";
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
             long n = r.length(), from = Math.max(0, n - max);
             byte[] b = new byte[(int) (n - from)];
             r.seek(from);
             r.readFully(b);
             String s = new String(b, StandardCharsets.UTF_8);
-            return s.trim().isEmpty() ? "（还没有执行记录）" : s.trim();
-        } catch (IOException e) { return "读取失败：" + e; }
+            return s.trim().isEmpty() ? "(No execution logs yet)" : s.trim();
+        } catch (IOException e) { return "Read failed: " + e; }
     }
 
     static GearSettings.Section page() {
@@ -59,73 +59,71 @@ final class Bl2Cheat {
             TextView status;
 
             public void build(final GearSettings g, LinearLayout box) {
-                boolean on = enable(g.a);   // 提前触发一次扫描（已在扫/扫过就什么也不做）
-                g.note(box, "这些是游戏自带的开发者命令（WillowCheatManager / CheatManager）。按下结果里的命令会写进游戏的请求文件，"
-                    + "由原生层在游戏线程里执行；God / Ghost / Fly 这类是开关，再点一次就关。");
-                g.note(box, on ? "已请求原生层准备（第一次约几秒扫内存，之后即时）。命令在局内才有效果。"
-                    : "写不进数据目录：" + dir(g.a) + "（检查存储权限）。");
+                boolean on = enable(g.a);
+                g.note(box, "Built-in developer commands (WillowCheatManager / CheatManager). Tapping a command writes it to the game request file "
+                    + "to run on the game thread; toggles like God / Ghost / Fly switch on and off each time you tap them.");
+                g.note(box, on ? "Native scan requested (takes a few seconds on first use, instant afterward). Commands only take effect in-game."
+                    : "Cannot write to data directory: " + dir(g.a) + " (check storage permissions).");
 
-                g.heading(box, "搜索命令（中文或英文）");
+                g.heading(box, "Search commands (English or Chinese)");
                 final EditText q = new EditText(g.a);
-                q.setHint("无敌 / 钱 / 武器 / 传送 / god …");
+                q.setHint("god / cash / weapon / teleport …");
                 q.setSingleLine(true);
                 q.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
                 box.addView(q);
                 final LinearLayout out = new LinearLayout(g.a);
                 out.setOrientation(LinearLayout.VERTICAL);
                 box.addView(out);
-                Button go = g.button(box, "搜索");
+                Button go = g.button(box, "Search");
                 go.setOnClickListener(v -> results(g, out, q.getText().toString()));
                 q.setOnEditorActionListener((v, action, e) -> { results(g, out, q.getText().toString()); return true; });
                 results(g, out, "");
 
-                g.heading(box, "天气 / 时间");
-                g.note(box, "BL2 基础图没有天气系统（雨/沙暴/雷暴都不存在），只有冰原 DLC 的雪天；"
-                    + "能循环的是时间（SetTimeOfDay），每 5 秒推 3 小时，部分图天空/雾会跟着变。");
-                g.button(box, "列出本图天气模板").setOnClickListener(v -> fire(g, "weather"));
-                g.button(box, "时间循环（每 5 秒，开关）").setOnClickListener(v -> fire(g, "cycle"));
+                g.heading(box, "Weather / Time");
+                g.note(box, "Base BL2 maps have no weather system (rain/sandstorm/thunderstorm do not exist), except snow in DLC maps; "
+                    + "Time cycle (SetTimeOfDay) advances 3 hours every 5 seconds, changing sky/fog on supported maps.");
+                g.button(box, "List weather templates on this map").setOnClickListener(v -> fire(g, "weather"));
+                g.button(box, "Time cycle (every 5s, toggle)").setOnClickListener(v -> fire(g, "cycle"));
 
-                g.heading(box, "AI 队友（M2）");
-                g.note(box, "先对着一个敌人（准星/最近目标），再点「把这个敌人变成队友」——它走游戏自己的 AI，会去打其它敌人。"
-                    + "「全场敌人变队友」会把当前地图所有 WillowAIPawn 一次改阵营。");
-                g.button(box, "把这个敌人变成队友").setOnClickListener(v -> fire(g, "ally"));
-                g.button(box, "全场敌人变成队友").setOnClickListener(v -> fire(g, "allyall"));
+                g.heading(box, "AI Allies (M2)");
+                g.note(box, "Aim at an enemy (crosshair / nearest target), then tap 'Turn target enemy into ally' to make it fight other enemies. "
+                    + "'Turn all enemies into allies' converts every WillowAIPawn on the current map.");
+                g.button(box, "Turn target enemy into ally").setOnClickListener(v -> fire(g, "ally"));
+                g.button(box, "Turn all enemies into allies").setOnClickListener(v -> fire(g, "allyall"));
 
-                g.heading(box, "快捷开关");
+                g.heading(box, "Quick toggles");
                 for (final String cmd : QUICK) {
                     Button b = g.button(box, cmd);
                     b.setOnClickListener(v -> fire(g, cmd));
                 }
 
-                g.heading(box, "手动输入");
-                g.note(box, "带一个数字参数时例如 givecash 99999、slomo 2、setspeed 1.5（整数/小数都行）。");
+                g.heading(box, "Manual input");
+                g.note(box, "Commands with a numeric parameter, e.g. givecash 99999, slomo 2, setspeed 1.5 (integers or decimals).");
                 final EditText in = new EditText(g.a);
                 in.setHint("god / givecash 99999 / slomo 2");
                 in.setSingleLine(true);
                 in.setImeOptions(EditorInfo.IME_ACTION_DONE);
                 box.addView(in);
-                Button send = g.button(box, "发送命令");
+                Button send = g.button(box, "Send command");
                 send.setOnClickListener(v -> {
                     String c = in.getText().toString().trim();
-                    if (c.isEmpty()) { g.toast("先输入命令", false); return; }
+                    if (c.isEmpty()) { g.toast("Enter a command first", false); return; }
                     fire(g, c);
                 });
 
-                g.heading(box, "执行记录");
-                g.button(box, "刷新执行记录").setOnClickListener(v -> { if (status != null) status.setText(tail(g.a, 2400)); });
+                g.heading(box, "Execution log");
+                g.button(box, "Refresh log").setOnClickListener(v -> { if (status != null) status.setText(tail(g.a, 2400)); });
                 status = g.note(box, tail(g.a, 2400));
             }
 
             void fire(GearSettings g, String cmd) {
                 boolean ok = send(g.a, cmd);
-                g.toast(ok ? "已发送：" + cmd : "写入失败", false);
+                g.toast(ok ? "Sent: " + cmd : "Write failed", false);
                 if (status == null) return;
                 status.setText(tail(g.a, 2400));
-                // 原生层每 16 帧取一次请求、日志稍后才落盘：1.5s / 4s 各自动刷一次（重扫时也能看到补执行结果）
                 for (int ms : new int[] {1500, 4000}) status.postDelayed(() -> status.setText(tail(g.a, 2400)), ms);
             }
 
-            // 中文/英文搜索：先在有说明的条目里找，再用全部命令名补齐；结果限 30 条，每条点一下就发送
             void results(final GearSettings g, LinearLayout out, String query) {
                 out.removeAllViews();
                 String q = query.trim().toLowerCase(java.util.Locale.ROOT);
@@ -138,10 +136,10 @@ final class Bl2Cheat {
                 for (String n : Bl2CheatBook.NAMES) {
                     if (q.isEmpty() || !n.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
                     if (known.contains(n.toLowerCase(java.util.Locale.ROOT))) continue;
-                    hits.add(new String[] {n, "游戏自带命令（无中文说明）", n, n, ""});
+                    hits.add(new String[] {n, "Built-in command", n, n, ""});
                 }
                 if (hits.isEmpty()) {
-                    TextView t = g.note(out, "没有匹配「" + query.trim() + "」的命令");
+                    TextView t = g.note(out, "No commands matching \"" + query.trim() + "\"");
                     t.setTextColor(0xFFFF5252);
                     return;
                 }
@@ -149,11 +147,12 @@ final class Bl2Cheat {
                 for (int i = 0; i < n; i++) {
                     String[] e = hits.get(i);
                     final String cmd = e[3] != null && !e[3].isEmpty() ? e[3] : e[0];
-                    Button b = g.button(out, e[0] + " · " + e[1] + "\n用法：" + e[2] + "    示例：" + cmd);
+                    Button b = g.button(out, e[0] + " · " + e[1] + "\nUsage: " + e[2] + "    Example: " + cmd);
                     b.setOnClickListener(v -> fire(g, cmd));
                 }
-                if (hits.size() > n) g.note(out, "还有 " + (hits.size() - n) + " 条，输入更具体的关键词再搜");
+                if (hits.size() > n) g.note(out, (hits.size() - n) + " more results; enter a more specific keyword");
             }
         };
     }
 }
+

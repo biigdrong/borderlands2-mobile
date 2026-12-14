@@ -28,50 +28,49 @@ final class Bl2Gfx {
 
     // ---- 布尔开关：ini 键、中文名、基底里没有时当作的值、1 = 后处理（页面里标红）
     static final String[][] BOOLS = {
-        {"Bloom", "泛光", "True", "1"},
-        {"DepthOfField", "景深", "True", "1"},
-        {"AmbientOcclusion", "环境光遮蔽", "True", "1"},
-        {"bAllowLightShafts", "光束（体积光）", "True", "1"},
-        {"Distortion", "扭曲", "True", "1"},
-        {"FilteredDistortion", "过滤扭曲", "True", "1"},
-        {"MotionBlur", "运动模糊", "False", "1"},
-        {"LensFlares", "镜头光晕", "True", "1"},
-        {"FogVolumes", "雾体积", "False", "0"},
-        {"AllowRadialBlur", "径向模糊", "True", "1"},
-        {"AllowSubsurfaceScattering", "次表面散射", "True", "1"},
-        {"AllowImageReflections", "图像反射", "False", "0"},
-        {"DynamicLights", "动态光照", "True", "0"},
-        {"DynamicShadows", "动态阴影", "True", "0"},
-        {"LightEnvironmentShadows", "光环境阴影", "True", "0"},
-        {"SHSecondaryLighting", "SH 次级光照", "True", "0"},
-        {"DirectionalLightmaps", "方向光贴图", "True", "0"},
-        {"StaticDecals", "静态贴花", "True", "0"},
-        {"DynamicDecals", "动态贴花", "True", "0"},
-        {"UnbatchedDecals", "未批处理贴花", "True", "0"},
-        {"bEnableForegroundShadowsOnWorld", "前景阴影", "True", "0"},
-        {"bAllowHardwareShadowFiltering", "硬件阴影过滤", "True", "0"},
-        {"bEnableVSMShadows", "VSM 阴影", "False", "0"},
-        {"bAllowWholeSceneDominantShadows", "整场景主阴影", "True", "0"},
-        {"FXAA", "FXAA 抗锯齿", "True", "1"},
-        {"HighPrecisionGBuffers", "高精度 G-Buffer", "False", "0"},
-        {"UseVsync", "垂直同步", "False", "0"},
+        {"Bloom", "Bloom", "True", "1"},
+        {"DepthOfField", "Depth of Field", "True", "1"},
+        {"AmbientOcclusion", "Ambient Occlusion", "True", "1"},
+        {"bAllowLightShafts", "Light Shafts (Volumetric Light)", "True", "1"},
+        {"Distortion", "Distortion", "True", "1"},
+        {"FilteredDistortion", "Filtered Distortion", "True", "1"},
+        {"MotionBlur", "Motion Blur", "False", "1"},
+        {"LensFlares", "Lens Flares", "True", "1"},
+        {"FogVolumes", "Fog Volumes", "False", "0"},
+        {"AllowRadialBlur", "Radial Blur", "True", "1"},
+        {"AllowSubsurfaceScattering", "Subsurface Scattering", "True", "1"},
+        {"AllowImageReflections", "Image Reflections", "False", "0"},
+        {"DynamicLights", "Dynamic Lights", "True", "0"},
+        {"DynamicShadows", "Dynamic Shadows", "True", "0"},
+        {"LightEnvironmentShadows", "Light Environment Shadows", "True", "0"},
+        {"SHSecondaryLighting", "SH Secondary Lighting", "True", "0"},
+        {"DirectionalLightmaps", "Directional Lightmaps", "True", "0"},
+        {"StaticDecals", "Static Decals", "True", "0"},
+        {"DynamicDecals", "Dynamic Decals", "True", "0"},
+        {"UnbatchedDecals", "Unbatched Decals", "True", "0"},
+        {"bEnableForegroundShadowsOnWorld", "Foreground Shadows", "True", "0"},
+        {"bAllowHardwareShadowFiltering", "Hardware Shadow Filtering", "True", "0"},
+        {"bEnableVSMShadows", "VSM Shadows", "False", "0"},
+        {"bAllowWholeSceneDominantShadows", "Whole-Scene Dominant Shadows", "True", "0"},
+        {"FXAA", "FXAA Anti-Aliasing", "True", "1"},
+        {"HighPrecisionGBuffers", "High-Precision G-Buffers", "False", "0"},
+        {"UseVsync", "V-Sync", "False", "0"},
     };
 
-    // ---- 档位滑条：ini 键、中文名、档位值、每档的名字（null = 直接显示数值）、写入格式、基底里没有时的默认值
     static final Object[][] STOPS = {
-        {"ScreenPercentage", "渲染比例", range(50, 200, 5), null, "pct", 100},
-        {"DetailMode", "细节模式", new int[] {0, 1, 2}, new String[] {"低", "中", "高"}, "int", 2},
-        {"TextureQuality", "纹理质量", new int[] {0, 1, 2}, new String[] {"低", "中", "高"}, "int", 0},
-        {"ViewDistance", "视距", new int[] {0, 1, 2, 3}, new String[] {"低", "中", "高", "极高"}, "int", 2},
-        {"MaxAnisotropy", "各向异性过滤", new int[] {1, 2, 4, 8, 16}, new String[] {"1x", "2x", "4x", "8x", "16x"}, "int", 8},
-        {"ShadowCascades", "阴影级联", new int[] {1, 2, 3, 4}, new String[] {"1", "2", "3", "4"}, "int", 3},
-        {"MaxShadowResolution", "最大阴影分辨率", new int[] {512, 768, 1024, 1536, 2048}, null, "int", 1024},
-        {"ShadowDistanceMultiplier", "阴影距离", new int[] {5, 7, 10, 13, 15, 20}, new String[] {"0.5x", "0.7x", "1.0x", "1.3x", "1.5x", "2.0x"}, "tenth", 10},
-        {"NumberOfDecals", "贴花数量", new int[] {0, 1, 2}, new String[] {"少", "中", "多"}, "int", 1},
-        {"DecalCullDistanceScale", "贴花距离", new int[] {2, 4, 6, 8, 10}, new String[] {"0.2x", "0.4x", "0.6x", "0.8x", "1.0x"}, "tenth", 10},
-        {"MaxDrawDistanceScale", "绘制距离", new int[] {5, 7, 10, 13, 15, 20}, new String[] {"0.5x", "0.7x", "1.0x", "1.3x", "1.5x", "2.0x"}, "tenth", 10},
-        {"SkeletalMeshLODBias", "骨骼网格 LOD", new int[] {-2, -1, 0, 1, 2}, new String[] {"-2", "-1", "0", "+1", "+2"}, "int", 0},
-        {"ParticleLODBias", "粒子 LOD", new int[] {-2, -1, 0, 1, 2}, new String[] {"-2", "-1", "0", "+1", "+2"}, "int", 0},
+        {"ScreenPercentage", "Render Scale", range(50, 200, 5), null, "pct", 100},
+        {"DetailMode", "Detail Mode", new int[] {0, 1, 2}, new String[] {"Low", "Medium", "High"}, "int", 2},
+        {"TextureQuality", "Texture Quality", new int[] {0, 1, 2}, new String[] {"Low", "Medium", "High"}, "int", 0},
+        {"ViewDistance", "View Distance", new int[] {0, 1, 2, 3}, new String[] {"Low", "Medium", "High", "Ultra"}, "int", 2},
+        {"MaxAnisotropy", "Anisotropic Filtering", new int[] {1, 2, 4, 8, 16}, new String[] {"1x", "2x", "4x", "8x", "16x"}, "int", 8},
+        {"ShadowCascades", "Shadow Cascades", new int[] {1, 2, 3, 4}, new String[] {"1", "2", "3", "4"}, "int", 3},
+        {"MaxShadowResolution", "Max Shadow Resolution", new int[] {512, 768, 1024, 1536, 2048}, null, "int", 1024},
+        {"ShadowDistanceMultiplier", "Shadow Distance", new int[] {5, 7, 10, 13, 15, 20}, new String[] {"0.5x", "0.7x", "1.0x", "1.3x", "1.5x", "2.0x"}, "tenth", 10},
+        {"NumberOfDecals", "Decal Count", new int[] {0, 1, 2}, new String[] {"Low", "Medium", "High"}, "int", 1},
+        {"DecalCullDistanceScale", "Decal Cull Distance", new int[] {2, 4, 6, 8, 10}, new String[] {"0.2x", "0.4x", "0.6x", "0.8x", "1.0x"}, "tenth", 10},
+        {"MaxDrawDistanceScale", "Draw Distance", new int[] {5, 7, 10, 13, 15, 20}, new String[] {"0.5x", "0.7x", "1.0x", "1.3x", "1.5x", "2.0x"}, "tenth", 10},
+        {"SkeletalMeshLODBias", "Skeletal Mesh LOD Bias", new int[] {-2, -1, 0, 1, 2}, new String[] {"-2", "-1", "0", "+1", "+2"}, "int", 0},
+        {"ParticleLODBias", "Particle LOD Bias", new int[] {-2, -1, 0, 1, 2}, new String[] {"-2", "-1", "0", "+1", "+2"}, "int", 0},
     };
 
     static int[] range(int from, int to, int step) {
@@ -87,7 +86,7 @@ final class Bl2Gfx {
     static String label(Object[] spec, int at) {
         int[] stops = (int[]) spec[2]; String[] names = (String[]) spec[3];
         String v = names != null ? names[at] : "pct".equals(spec[4]) ? stops[at] + "%" : Integer.toString(stops[at]);
-        return spec[1] + "：" + v;
+        return spec[1] + ": " + v;
     }
 
     // 界面上显示的是 SystemSettings（原版那套完整画质）；保存时把看到的值显式写进两段，
@@ -139,24 +138,22 @@ final class Bl2Gfx {
             CheckBox fsr;
 
             public void build(GearSettings g, LinearLayout box) {
-                togs.clear(); nums.clear();   // 页面可以反复打开：不清就会累积上一轮的旧控件
+                togs.clear(); nums.clear();
                 cur = Bl2Ini.current(g.a);
                 SharedPreferences p = g.gamePrefs();
 
-                g.note(box, "这些是游戏自己的画质配置（Coalesced_INT.bin 的 SystemSettings 两段），保存后下次启动生效。"
-                    + "汉化文本会保留：改出来的是一层新的覆盖层。");
-                Button reset = g.button(box, "一键恢复默认画质");
+                g.note(box, "Game graphics settings (SystemSettings in Coalesced_INT.bin); applies on next launch. "
+                    + "Localization files are preserved via a separate overlay layer.");
+                Button reset = g.button(box, "Reset to default graphics");
                 reset.setOnClickListener(v -> new AlertDialog.Builder(g.a)
-                    .setTitle("恢复默认画质")
-                    .setMessage("会删除画质覆盖层，回到游戏原始配置（保留汉化）。确定恢复？")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("恢复", (d, w) -> {
-                        // 直接把覆盖层删掉：游戏回到 patch-cn / romfs 里的原始配置，不重新生成一份「等值」文件
+                    .setTitle("Reset graphics")
+                    .setMessage("This removes the graphics overlay and restores the game's original settings. Continue?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Reset", (d, w) -> {
                         SharedPreferences.Editor e = p.edit();
                         for (String k : p.getAll().keySet()) if (k.startsWith(P) || "sharpen".equals(k)) e.remove(k);
                         e.apply();
                         Bl2Ini.remove(g.a);
-                        // 覆盖层已删，基底换回干净的那份：按它重新算一遍所有开关/滑条，别把旧值当默认
                         cur = Bl2Ini.current(g.a);
                         for (Tog t : togs) {
                             t.base = "True".equalsIgnoreCase(base(cur, t.key, t.dflt));
@@ -164,28 +161,26 @@ final class Bl2Gfx {
                         }
                         for (Num n : nums) {
                             n.base = nearest(n.stops, baseInt(cur, (String) n.spec[0], (Integer) n.spec[5], n.kind));
-                            n.at = n.base;   // base 是档位下标，不是档位值
+                            n.at = n.base;
                             n.bar.setProgress(n.at);
                             n.label.setText(label(n.spec, n.at));
                         }
                         if (fsr != null) fsr.setChecked(false);
-                        if (sharpenBar != null) { sharpenAt = 0; sharpenBar.setProgress(0); sharpenLabel.setText("锐化（FSR RCAS）：关"); }
-                        g.toast("已删除画质覆盖层，恢复原始配置（下次启动生效）", true);
+                        if (sharpenBar != null) { sharpenAt = 0; sharpenBar.setProgress(0); sharpenLabel.setText("Sharpening (FSR RCAS): Off"); }
+                        g.toast("Graphics overlay removed; defaults restored (applies on next launch)", true);
                     })
                     .show());
 
-                g.heading(box, "渲染与放大（下次启动生效）");
+                g.heading(box, "Rendering & Upscaling (applies on next launch)");
                 Num scale = null;
                 for (Object[] s : STOPS) if ("ScreenPercentage".equals(s[0])) scale = number(g, box, p, s);
-                g.note(box, "低于 100% = 3D 降分辨率，配下面的「锐化（FSR RCAS）」补细节；高于 100% = 超采样（DSR 风格），"
-                    + "降采样回 720p，画面更干净但更吃 GPU。");
-                fsr = g.check(box, "FSR 1 放大（EASU）", p.getBoolean("gfx_fsr", false));
-                g.note(box, "开：窗口按屏幕分辨率走，每个像素的帧用 FSR 1 的 EASU 放上去（和 Citron 的 FSR 同一个阶段），"
-                    + "再叠下面的 RCAS 锐化。关：保持现状，由显示控制器放大。仅 8 位 RGBA 画面；带少量 GPU 开销。");
+                g.note(box, "Below 100% = lower 3D resolution (pair with FSR RCAS sharpening below); above 100% = supersampling (cleaner image, higher GPU load).");
+                fsr = g.check(box, "FSR 1 Upscaling (EASU)", p.getBoolean("gfx_fsr", false));
+                g.note(box, "On: upscales rendered frames to native screen resolution with FSR 1 EASU before RCAS sharpening. Off: uses display scaler.");
                 sharpen(g, box, p);
                 if (scale != null) nums.add(scale);
 
-                g.heading(box, "效果开关（红字 = 后处理，关掉最省 GPU；都需重启）");
+                g.heading(box, "Effect Toggles (Red = post-processing, disabling saves most GPU; restart required)");
                 for (String[] b : BOOLS) {
                     boolean dflt = "True".equalsIgnoreCase(base(cur, b[0], b[2]));
                     boolean on = p.contains(P + b[0]) ? p.getBoolean(P + b[0], dflt) : dflt;
@@ -194,23 +189,22 @@ final class Bl2Gfx {
                     togs.add(new Tog(b[0], c, dflt, b[2]));
                 }
 
-                g.heading(box, "画质档位（下次启动生效）");
+                g.heading(box, "Quality Levels (applies on next launch)");
                 for (Object[] s : STOPS) if (!"ScreenPercentage".equals(s[0])) nums.add(number(g, box, p, s));
 
-                g.heading(box, "其它");
-                g.note(box, "帧生成：本移植没有时域上采样/运动矢量，也没有可以插帧的呈现通道，物理上做不了，所以没有这一项。");
+                g.heading(box, "Other");
+                g.note(box, "Frame Generation: Not supported by this engine port (no motion vectors or frame-interpolation pass).");
             }
 
-            // 渲染比例之外的那条：引擎的 RCAS 锐化（pref "sharpen"，和主页面同一项；拖动只改界面，保存时才写）
             TextView sharpenLabel; SeekBar sharpenBar; int sharpenAt;
             void sharpen(GearSettings g, LinearLayout box, SharedPreferences p) {
-                String[] names = {"关", "低", "中", "高"};
+                String[] names = {"Off", "Low", "Medium", "High"};
                 sharpenAt = Math.max(0, Math.min(3, p.getInt("sharpen", 0)));
-                sharpenLabel = g.text(box, "锐化（FSR RCAS）：" + names[sharpenAt]);
+                sharpenLabel = g.text(box, "Sharpening (FSR RCAS): " + names[sharpenAt]);
                 sharpenBar = new SeekBar(g.a); sharpenBar.setMax(3); sharpenBar.setProgress(sharpenAt); box.addView(sharpenBar);
                 sharpenBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                     public void onProgressChanged(SeekBar sb, int v, boolean user) {
-                        sharpenAt = v; sharpenLabel.setText("锐化（FSR RCAS）：" + names[v]);
+                        sharpenAt = v; sharpenLabel.setText("Sharpening (FSR RCAS): " + names[v]);
                     }
                     public void onStartTrackingTouch(SeekBar sb) {}
                     public void onStopTrackingTouch(SeekBar sb) {}
@@ -236,9 +230,8 @@ final class Bl2Gfx {
 
             public void save(GearSettings g, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
                 if (fsr != null) game.putBoolean("gfx_fsr", fsr.isChecked());
-                game.remove(P + "wide");   // 旧版「真宽屏」勾选已并入「画面形状」，清掉残留
+                game.remove(P + "wide");
                 if (sharpenBar != null) game.putInt("sharpen", sharpenAt);
-                // 只写玩家真正改过的键：和界面初始值相同的就不碰，避免把 Mobile 段整套覆盖成 SystemSettings 的值
                 for (Tog t : togs) {
                     if (t.c.isChecked() != t.base) game.putBoolean(P + t.key, t.c.isChecked()); else game.remove(P + t.key);
                 }
@@ -250,17 +243,16 @@ final class Bl2Gfx {
 
             public void after(GearSettings g) {
                 Bl2Ini.sync(g.a, overrides(g.a, g.gamePrefs()));
-                g.toast("图形设置已保存，下次启动生效", true);
+                g.toast("Graphics settings saved; applies on next launch", true);
             }
 
             public void env(GearSettings g) throws ErrnoException {
                 boolean on = g.gamePrefs().getBoolean("gfx_fsr", false);
                 Os.setenv("DM_GFX_FSR", on ? "1" : "0", true);
-                // 锐化：和 GearPages.sharpen 同一组值（BL2 没有那一行，这一行必须自己导出，否则滑条无效）
                 int sh = g.gamePrefs().getInt("sharpen", 0);
                 if (sh > 0 && sh < GearPages.SHARPEN_STOPS.length) Os.setenv("DM_GFX_SHARPEN", GearPages.SHARPEN_STOPS[sh], true);
                 else Os.unsetenv("DM_GFX_SHARPEN");
-                Os.setenv("DM_BL2_WIDE", g.gamePrefs().getInt("aspect", 0) == 2 ? "1" : "0", true);   // [BL2] 宽屏只认「画面形状」
+                Os.setenv("DM_BL2_WIDE", g.gamePrefs().getInt("aspect", 0) == 2 ? "1" : "0", true);
                 Bl2Ini.sync(g.a, overrides(g.a, g.gamePrefs()));
             }
         };

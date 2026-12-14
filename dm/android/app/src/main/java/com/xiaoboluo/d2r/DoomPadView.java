@@ -661,30 +661,30 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
         if (!(getContext() instanceof android.app.Activity)) return;
         final List<Ctl> gone = new ArrayList<>();
         for (Ctl c : ctls) if (c.removed && c.kind != K_MENU) gone.add(c);
-        if (gone.isEmpty()) { toast("没有可添加的按键"); return; }
+        if (gone.isEmpty()) { toast("No removed buttons to add"); return; }
         String[] names = new String[gone.size()];
         for (int i = 0; i < gone.size(); i++) names[i] = gone.get(i).label;
-        new android.app.AlertDialog.Builder(getContext()).setTitle("添加按键")
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Add button")
             .setItems(names, (d, which) -> { synchronized (lock) { gone.get(which).removed = false; } redraw(); })
-            .setNegativeButton("取消", null).show();
+            .setNegativeButton("Cancel", null).show();
     }
     private static final int[] COMBO_KEYS = {KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_R, KeyEvent.KEYCODE_F,
         KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_CTRL_LEFT,
         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
         KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_M};
-    private static final String[] COMBO_NAMES = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "十字上", "十字下", "十字左", "十字右", "L3", "R3", "+", "-"};
+    private static final String[] COMBO_NAMES = {"A", "B", "X", "Y", "L", "R", "ZL", "ZR", "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "L3", "R3", "+", "-"};
     private void edComboDialog() {
-        if (edSel == null || edSel.kind != K_BUTTON || !(getContext() instanceof android.app.Activity)) { toast("先选中一个按键"); return; }
+        if (edSel == null || edSel.kind != K_BUTTON || !(getContext() instanceof android.app.Activity)) { toast("Select a button first"); return; }
         final boolean[] on = new boolean[COMBO_KEYS.length];
         if (edSel.combo != null) for (int kk : edSel.combo) for (int i = 0; i < COMBO_KEYS.length; i++) if (COMBO_KEYS[i] == kk) on[i] = true;
         final Ctl sel = edSel;
-        new android.app.AlertDialog.Builder(getContext()).setTitle("组合键（同时按）")
+        new android.app.AlertDialog.Builder(getContext()).setTitle("Combo keys (pressed together)")
             .setMultiChoiceItems(COMBO_NAMES, on, (d, which, checked) -> on[which] = checked)
-            .setPositiveButton("确定", (d, w) -> { synchronized (lock) {
+            .setPositiveButton("OK", (d, w) -> { synchronized (lock) {
                 List<Integer> l = new ArrayList<>(); for (int i = 0; i < on.length; i++) if (on[i]) l.add(COMBO_KEYS[i]);
                 if (l.isEmpty()) sel.combo = null; else { sel.combo = new int[l.size()]; for (int i = 0; i < l.size(); i++) sel.combo[i] = l.get(i); }
             } redraw(); })
-            .setNegativeButton("取消", null).show();
+            .setNegativeButton("Cancel", null).show();
     }
     private void toast(String s) { android.widget.Toast.makeText(getContext(), s, android.widget.Toast.LENGTH_SHORT).show(); }
     // Grouped / Separate in the editor: the places so far are saved, the controls rebuilt, and Cancel goes back to the new set as it is now
@@ -857,7 +857,7 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
         c.drawText(k.label, x, y + text.getTextSize() * 0.35f, text);
     }
     private void drawEditor(Canvas c) {
-        String[] names = {"−", "+", split ? "单独" : "成组", "添加", "移除", "组合", "重置", "取消", "保存"};
+        String[] names = {"−", "+", split ? "Separate" : "Grouped", "Add", "Remove", "Combo", "Reset", "Cancel", "Save"};
         // 方形网格：格边长 = 屏高 / 40
         float cell = getHeight() / ED_GRID_DIV;
         line.setStrokeWidth(Math.max(1, 1 * dp));
@@ -881,7 +881,7 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
             c.drawRoundRect(new RectF(l - 4 * dp, t - 4 * dp, r + 4 * dp, bt + 4 * dp), 12 * dp, 12 * dp, line); }
         line.setStrokeWidth(2 * dp);
         text.setTextSize(getHeight() * 0.032f); text.setAlpha(220);
-        c.drawText("拖动控件移动（吸附网格）；第二根手指改大小；−/+ 未选中时改全部；添加/移除按钮；组合键给选中的按钮加同时按的键",
+        c.drawText("Drag control to move (snaps to grid); pinch with 2nd finger to resize; −/+ resizes all when none selected; Add/Remove buttons; Combo binds extra keys",
             getWidth() / 2f, getHeight() * 0.18f, text);
     }
 }

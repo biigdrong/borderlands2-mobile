@@ -46,8 +46,8 @@ final class Tl2Gear {
         Mode mode = new Mode(a);
         List<GearSettings.Section> l = new ArrayList<>();
         l.add(startEnv(a));
-        if (DmActivity.BL2) l.add(GearSettings.page("图形（重启生效）", Bl2Gfx.page()));   // [BL2] 设置/图形：游戏自己的画质键（Bl2Gfx / Bl2Ini）
-        if (DmActivity.BL2) l.add(GearSettings.page("作弊", Bl2Cheat.page()));   // [BL2] 作弊：游戏自带的 WillowCheatManager 命令（Bl2Cheat + hle_bl2_probe.c）
+        if (DmActivity.BL2) l.add(GearSettings.page("Graphics (Restart required)", Bl2Gfx.page()));
+        if (DmActivity.BL2) l.add(GearSettings.page("Cheats", Bl2Cheat.page()));
         l.add(GearPages.gameLanguage(DmActivity.D3_LANG_CODES, DmActivity.D3_LANG_LABELS, true));
         l.add(note(R.string.d3_game_lang_note));
         l.add(mode);

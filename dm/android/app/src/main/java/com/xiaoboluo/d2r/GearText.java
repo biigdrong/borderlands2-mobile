@@ -140,8 +140,7 @@ final class GearText {
     // This port is Chinese only: every settings text is the zh column, whatever the phone's language or the menu language pref is. New keys
     // must fill the zh column (an empty cell would fall back to the English first column).
     static int lang(Context c) {
-        int i = index("zh");
-        return i < 0 ? 0 : i;
+        return 0; // "en"
     }
     private static int index(String l) { for (int i = 0; i < LANGS.length; i++) if (LANGS[i].equals(l)) return i; return -1; }
     static String code(Context c) { return LANGS[lang(c)]; }
