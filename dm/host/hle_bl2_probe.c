@@ -1619,9 +1619,6 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     }
     return 0;
 }
-static int g_pe_logged_cnt;
-static int64_t g_aim_next_ms;
-static int g_aim_dumped;
 
 static int bl2_is_aim_or_motion(const char *nm) {
     return bl2_name_has_ci(nm, "AimAssist") ||
