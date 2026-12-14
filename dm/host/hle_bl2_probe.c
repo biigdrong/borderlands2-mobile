@@ -1704,11 +1704,16 @@ static void bl2_apply_direct_touch_look(void) {
     if (dy > -0.00015 && dy < 0.00015) dy = 0.0;
     if (dx == 0.0 && dy == 0.0) return;
 
-    const double UROT_SCALE = 75000.0;
-    int32_t pitch = cur_p - (int32_t)(dy * UROT_SCALE);
+        static double urot_scale = -1.0;
+    if (urot_scale < 0.0) {
+        const char *se = getenv("DM_SWIPE_SENS");
+        double v = (se && *se) ? atof(se) : 75000.0;
+        urot_scale = (v > 0.0) ? v : 75000.0;
+    }
+    int32_t pitch = cur_p - (int32_t)(dy * urot_scale);
     if (pitch > 16000)  pitch = 16000;
     if (pitch < -16000) pitch = -16000;
-    int32_t yaw = cur_y + (int32_t)(dx * UROT_SCALE);
+    int32_t yaw = cur_y + (int32_t)(dx * urot_scale);
 
     for (int k = 0; k < g_num_pitch; k++) {
         *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_pitch_offs[k]) = pitch;
