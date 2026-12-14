@@ -36,6 +36,14 @@
 
 #include <sys/mman.h>
 
+#include <signal.h>
+
+#include <ucontext.h>
+
+#include <stdarg.h>
+
+#include <time.h>
+
 #include <stdarg.h>
 
 #include <time.h>
@@ -1620,12 +1628,44 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-static uint32_t g_aim_fn_seen[64];
-static int g_aim_fn_pos;
-static int g_aim_fn_logged;
+static uintptr_t g_watch_addr;
+static uintptr_t g_watch_page;
+static uintptr_t g_main_base;
+static struct sigaction g_old_segv;
+static int g_watch_armed;
+static int g_watch_hits;
+static uintptr_t g_seen_pcs[16];
+
+static void bl2_watch_segv(int sig, siginfo_t *info, void *uap) {
+    uintptr_t fault = (uintptr_t)info->si_addr;
+    if (g_watch_page && (fault & ~(uintptr_t)0xfff) == g_watch_page) {
+        mprotect((void *)g_watch_page, 0x1000, PROT_READ | PROT_WRITE);
+        ucontext_t *uc = (ucontext_t *)uap;
+        uintptr_t pc = (uintptr_t)uc->uc_mcontext.pc;
+        if (fault == g_watch_addr && g_watch_hits < 12) {
+            int dup = 0;
+            for (int i = 0; i < g_watch_hits; i++) {
+                if (g_seen_pcs[i] == pc) { dup = 1; break; }
+            }
+            if (!dup) {
+                g_seen_pcs[g_watch_hits++] = pc;
+                uint32_t *ins = (uint32_t *)pc;
+                cheat_log("[bl2-watch] HIT pc=main+0x%lx : %08x %08x %08x %08x %08x",
+                          (unsigned long)(pc - g_main_base),
+                          ins[0], ins[1], ins[2], ins[3], ins[4]);
+            }
+        }
+        return; // resume faulting instruction cleanly
+    }
+    if (g_old_segv.sa_flags & SA_SIGINFO) {
+        g_old_segv.sa_sigaction(sig, info, uap);
+    } else if (g_old_segv.sa_handler != SIG_DFL && g_old_segv.sa_handler != SIG_IGN) {
+        g_old_segv.sa_handler(sig);
+    }
+}
 
 static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
-    (void)p;
+    (void)f; (void)p;
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
 
     uint64_t obj = (uint64_t)(uintptr_t)o;
@@ -1644,29 +1684,19 @@ static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
         *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled = true
     } else if (strstr(cnm, "WillowPlayerInput")) {
         *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro = true
-    }
-
-    if (!f || g_aim_fn_logged >= 50) return;
-    uint64_t fn = (uint64_t)(uintptr_t)f;
-    if (fn < 0x1000000000ull || fn >= 0x1a00000000ull) return;
-    uint32_t fidx = rd32(fn + 0x48);
-    if (fidx < (uint32_t)g_cheat_off) return;
-    uint32_t rel = fidx - (uint32_t)g_cheat_off;
-
-    for (int i = 0; i < 64; i++) {
-        if (g_aim_fn_seen[i] == rel) return;
-    }
-    g_aim_fn_seen[g_aim_fn_pos & 63] = rel;
-    g_aim_fn_pos++;
-
-    char fnm[96] = "";
-    if (!names_get(rel, fnm, sizeof fnm)) return;
-    if (bl2_name_has_ci(fnm, "Aim") || bl2_name_has_ci(fnm, "Gyro") ||
-        bl2_name_has_ci(fnm, "Zoom") || bl2_name_has_ci(fnm, "Target") ||
-        bl2_name_has_ci(fnm, "Snap")) {
-        uint64_t native_fn = rd64(fn + 0xa0);
-        cheat_log("[bl2-patch] %s.%s native=0x%lx", cnm, fnm, (unsigned long)native_fn);
-        g_aim_fn_logged++;
+        if (!g_watch_armed && __atomic_load_n(&g_pe_hits, __ATOMIC_RELAXED) > 5000) {
+            g_watch_armed = 1;
+            g_main_base = ((uintptr_t)g_pe_orig & ~(uintptr_t)0xfff) - 0x601000;
+            g_watch_addr = (uintptr_t)(obj + 0x1e8);
+            g_watch_page = g_watch_addr & ~(uintptr_t)0xfff;
+            struct sigaction sa;
+            memset(&sa, 0, sizeof sa);
+            sa.sa_sigaction = bl2_watch_segv;
+            sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+            sigaction(SIGSEGV, &sa, &g_old_segv);
+            mprotect((void *)g_watch_page, 0x1000, PROT_NONE);
+            cheat_log("[bl2-watch] armed on WillowPlayerInput+0x1e8 (%p)", (void *)g_watch_addr);
+        }
     }
 }
 
