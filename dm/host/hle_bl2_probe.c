@@ -1629,23 +1629,79 @@ static int bl2_is_aim_or_motion(const char *nm) {
            bl2_name_has_ci(nm, "Profile");
 }
 
-static void bl2_log_pe_call(void *o, void *f, void *p) {
-    if (!f || g_pe_logged_cnt >= 60 || !cheat_names_ok()) return;
-    uint64_t fn = (uint64_t)(uintptr_t)f;
-    char fnm[96] = "";
-    if (!names_get((uint64_t)(rd32(fn + 0x48) - g_cheat_off), fnm, sizeof fnm)) return;
-    if (!bl2_is_aim_or_motion(fnm)) return;
-    uint32_t v0 = p ? rd32((uint64_t)(uintptr_t)p) : 0;
-    uint32_t v1 = p ? rd32((uint64_t)(uintptr_t)p + 4) : 0;
-    cheat_log("[bl2-aim] PE fn=%s obj=%p p0=0x%x p1=0x%x", fnm, o, v0, v1);
-    g_pe_logged_cnt++;
+static int64_t g_aim_next_ms;
+static int g_aim_dumped;
+
+static int bl2_is_aim_or_motion(const char *nm) {
+    return bl2_name_has_ci(nm, "AimAssist") ||
+           bl2_name_has_ci(nm, "AutoAim") ||
+           bl2_name_has_ci(nm, "Motion") ||
+           bl2_name_has_ci(nm, "Gyro");
+}
+
+static void bl2_force_aim_and_motion(void) {
+    if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
+    int64_t t = now_ms();
+    if (t < g_aim_next_ms) return;
+    g_aim_next_ms = t + 500;
+    cheat_refresh();
+
+    int log_now = !g_aim_dumped;
+    int logged = 0;
+    for (int32_t i = 0; i < g_gobj_num; i++) {
+        uint64_t item = rd64(g_gobj_data + (uint64_t)i * 8);
+        if (!item) continue;
+        uint64_t icls = rd64(item + 0x30);
+        if (!icls) continue;
+        char icn[64] = "";
+        if (!names_get((uint64_t)(rd32(icls + 0x28) - g_cheat_off), icn, sizeof icn)) continue;
+        if (!strstr(icn, "Property")) continue;
+
+        char nm[80] = "";
+        if (!names_get((uint64_t)(rd32(item + 0x28) - g_cheat_off), nm, sizeof nm)) continue;
+        if (!bl2_is_aim_or_motion(nm)) continue;
+        if (bl2_name_has_ci(nm, "Sensitiv") || bl2_name_has_ci(nm, "Scale") || bl2_name_has_ci(nm, "Invert")) continue;
+
+        uint64_t owner = rd64(item + 0x20);
+        int esz = (int)rd32(item + 0x6c);
+        int off = (int)rd32(item + 0x7c);
+        if (!owner || off <= 0 || off > 0x3000) continue;
+
+        if (log_now && logged < 60) {
+            char onm[64] = "?";
+            names_get((uint64_t)(rd32(owner + 0x28) - g_cheat_off), onm, sizeof onm);
+            cheat_log("[bl2-aim] %s %s.%s @+0x%x esz=%d", icn, onm, nm, off, esz);
+            logged++;
+        }
+
+        if (strcmp(icn, "BoolProperty") != 0 && strcmp(icn, "IntProperty") != 0 && strcmp(icn, "ByteProperty") != 0)
+            continue;
+
+        for (int32_t j = 0; j < g_gobj_num; j++) {
+            uint64_t obj = rd64(g_gobj_data + (uint64_t)j * 8);
+            if (!obj || rd64(obj + 0x30) != owner) continue;
+            if (strcmp(icn, "BoolProperty") == 0 && esz == 4) {
+                uint32_t mask = (uint32_t)rd32(item + 0x88);
+                volatile uint32_t *wp = (volatile uint32_t *)(uintptr_t)(obj + off);
+                *wp |= (mask ? mask : 1u);
+            } else if (esz == 1) {
+                *(volatile uint8_t *)(uintptr_t)(obj + off) = 1;
+            } else if (esz == 4) {
+                *(volatile int32_t *)(uintptr_t)(obj + off) = 1;
+            }
+        }
+    }
+    if (log_now) {
+        cheat_log("[bl2-aim] fixed scan: gobj=%d logged=%d", g_gobj_num, logged);
+        g_aim_dumped = 1;
+    }
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
-    bl2_log_pe_call(o, f, p);
+    bl2_force_aim_and_motion();
     g_pe_orig(o, f, p, r);
 }
 
