@@ -12,9 +12,7 @@ the game: this repository contains no game content, no keys and no APKs built fr
 > [README-DOS2.md](README-DOS2.md) for reference.
 
 Status: **playable end to end at a locked 60 FPS**, with a clean picture, low power draw and
-touch controls built for a phone. Validated on one device — **realme RMX8899 / Snapdragon
-SM8845 / Adreno 829 / Android 17**. Other GPUs and drivers are not guaranteed to work.
-
+touch controls built for a phone. Tested on Xiaomi 15 SD 8 Elite with Adreno 830. Other Adreno GPUs might work.
 ## Highlights
 
 - **Actually playable** — boots into the campaign and plays through on a phone, with no
