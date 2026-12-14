@@ -1699,7 +1699,12 @@ static void bl2_apply_direct_touch_look(void) {
         }
     }
 
-    const double UROT_SCALE = 150000.0;
+        // Ignore microscopic finger tremor (< ~0.25 dp) so holding aim never vibrates
+    if (dx > -0.00015 && dx < 0.00015) dx = 0.0;
+    if (dy > -0.00015 && dy < 0.00015) dy = 0.0;
+    if (dx == 0.0 && dy == 0.0) return;
+
+    const double UROT_SCALE = 75000.0;
     int32_t pitch = cur_p - (int32_t)(dy * UROT_SCALE);
     if (pitch > 16000)  pitch = 16000;
     if (pitch < -16000) pitch = -16000;
