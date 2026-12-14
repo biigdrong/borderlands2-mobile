@@ -1632,6 +1632,29 @@ extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((w
 
 static int g_turn_off = -1, g_lookup_off = -1, g_in_probed;
 
+static void bl2_probe_input_floats(uint64_t cls) {
+    for (uint64_t c = cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
+        char scnm[64] = "?";
+        uint32_t sidx = rd32(c + 0x48);
+        if (sidx >= (uint32_t)g_cheat_off) names_get((uint64_t)(sidx - g_cheat_off), scnm, sizeof scnm);
+
+        for (uint64_t f = rd64(c + 0x58); f >= 0x1000000000ull && f < 0x1a00000000ull; f = rd64(f + 0x38)) {
+            uint64_t fcls = rd64(f + 0x50);
+            if (fcls < 0x1000000000ull || fcls >= 0x1a00000000ull) continue;
+            char fcn[48] = "";
+            uint32_t fcidx = rd32(fcls + 0x48);
+            if (fcidx < (uint32_t)g_cheat_off || !names_get((uint64_t)(fcidx - g_cheat_off), fcn, sizeof fcn)) continue;
+            if (strcmp(fcn, "FloatProperty") != 0) continue;
+
+            char fnm[64] = "";
+            uint32_t fnidx = rd32(f + 0x48);
+            if (fnidx < (uint32_t)g_cheat_off || !names_get((uint64_t)(fnidx - g_cheat_off), fnm, sizeof fnm)) continue;
+            int off = (int)rd32(f + 0x7c);
+            cheat_log("[bl2-rot] %s.%s @+0x%x", scnm, fnm, off);
+        }
+    }
+}
+
 static void bl2_apply_direct_touch_look(void *o) {
     if (!o || !dm_touch_look_drain || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
 
@@ -1650,10 +1673,7 @@ static void bl2_apply_direct_touch_look(void *o) {
 
     if (!g_in_probed) {
         g_in_probed = 1;
-        int esz = 0;
-        g_turn_off   = prop_off(cls, "aTurn", &esz);
-        g_lookup_off = prop_off(cls, "aLookUp", &esz);
-        cheat_log("[bl2-rot] WillowPlayerInput aTurn=+0x%x aLookUp=+0x%x", g_turn_off, g_lookup_off);
+        bl2_probe_input_floats(cls);
     }
     if (g_turn_off <= 0 || g_lookup_off <= 0) return;
 
