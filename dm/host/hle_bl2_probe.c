@@ -1646,20 +1646,32 @@ static void bl2_find_turn_offsets(void) {
     }
 }
 
-static int g_fov_off = -1;
+static uint64_t g_last_rot_ns;
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
+static int g_cam_off = -1, g_cam_fov_off = -1;
+
+static uint64_t bl2_now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
 
 static void bl2_apply_direct_touch_look(void) {
     if (!dm_touch_look_drain || !g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
+    // Pace strictly once per rendered frame (~60 Hz / 15 ms) so pe_hook spam never causes jagged steps
+    uint64_t now = bl2_now_ns();
+    if (g_last_rot_ns && (now - g_last_rot_ns) < 14500000ull) return;
+    g_last_rot_ns = now;
+
     double raw_dx = 0.0, raw_dy = 0.0;
     dm_touch_look_drain(&raw_dx, &raw_dy);
 
-    // Light exponential smoothing blends bursty Android touch samples into silky frame-to-frame motion
-    g_smooth_dx = g_smooth_dx * 0.45 + raw_dx * 0.55;
-    g_smooth_dy = g_smooth_dy * 0.45 + raw_dy * 0.55;
+    // COD Mobile-style critically damped frame smoothing (1 step per frame, zero multi-call decay)
+    g_smooth_dx = g_smooth_dx * 0.35 + raw_dx * 0.65;
+    g_smooth_dy = g_smooth_dy * 0.35 + raw_dy * 0.65;
     if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
     if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
     if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
@@ -1669,7 +1681,7 @@ static void bl2_apply_direct_touch_look(void) {
         g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
         g_mirrors_done  = 0;
-        g_fov_off       = -1;
+        g_cam_off       = -1;
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
@@ -1688,15 +1700,15 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    // Resolve FOVAngle float property once so ADS / scope zoom scales sensitivity automatically
-    if (g_fov_off == -1) {
-        g_fov_off = -2;
+    // Resolve PlayerCamera -> FOVAngle once for automatic ADS / Sniper zoom sensitivity scaling
+    if (g_cam_off == -1) {
+        g_cam_off = -2;
         int esz = 0;
         for (uint64_t c = g_pc_cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
-            int off = prop_off(c, "FOVAngle", &esz);
-            if (off > 0 && off < 0x1000 && esz == 4) {
-                g_fov_off = off;
-                cheat_log("[bl2-rot] LOCKED FOVAngle @+0x%x", g_fov_off);
+            int off = prop_off(c, "PlayerCamera", &esz);
+            if (off > 0 && off < 0x1000) {
+                g_cam_off = off;
+                cheat_log("[bl2-rot] LOCKED PlayerCamera @+0x%x", g_cam_off);
                 break;
             }
         }
@@ -1728,16 +1740,33 @@ static void bl2_apply_direct_touch_look(void) {
         urot_scale = (v > 0.0) ? v : 55000.0;
     }
 
-    // Scale sensitivity by current FOV / 90.0 (e.g. 45 deg ADS = 0.5x speed, 22 deg scope = 0.25x speed)
+    // Scale sensitivity automatically when zoomed in (PlayerCamera.FOVAngle / 90.0)
     double fov_mult = 1.0;
-    if (g_fov_off > 0) {
-        float fov = *(volatile float *)(uintptr_t)(g_pc_inst + g_fov_off);
-        if (fov > 5.0f && fov < 140.0f) {
-            fov_mult = (double)fov / 90.0;
+    if (g_cam_off > 0) {
+        uint64_t cam = rd64(g_pc_inst + g_cam_off);
+        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
+            if (g_cam_fov_off == -1) {
+                g_cam_fov_off = -2;
+                int esz = 0;
+                uint64_t ccls = rd64(cam + 0x50);
+                for (uint64_t c = ccls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
+                    int off = prop_off(c, "FOVAngle", &esz);
+                    if (off > 0 && off < 0x1000 && esz == 4) {
+                        g_cam_fov_off = off;
+                        cheat_log("[bl2-rot] LOCKED PlayerCamera.FOVAngle @+0x%x", g_cam_fov_off);
+                        break;
+                    }
+                }
+            }
+            if (g_cam_fov_off > 0) {
+                float fov = *(volatile float *)(uintptr_t)(cam + g_cam_fov_off);
+                if (fov > 5.0f && fov < 140.0f) {
+                    fov_mult = (double)fov / 90.0;
+                }
+            }
         }
     }
 
-    // Accumulate sub-unit remainders so slow micro-swipes never stair-step or drop movement
     g_rem_p -= g_smooth_dy * urot_scale * fov_mult;
     g_rem_y += g_smooth_dx * urot_scale * fov_mult;
     int32_t step_p = (int32_t)g_rem_p;
