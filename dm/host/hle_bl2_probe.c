@@ -1660,10 +1660,13 @@ static void bl2_scan_gyro_checks(void) {
     cheat_log("[bl2-patch] scan complete: found=%d", found);
 }
 
+static uint32_t g_aim_fn_seen[64];
+static int g_aim_fn_pos;
+static int g_aim_fn_logged;
+
 static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
-    (void)f; (void)p;
+    (void)p;
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
-    bl2_scan_gyro_checks();
 
     uint64_t obj = (uint64_t)(uintptr_t)o;
     if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) return;
@@ -1681,6 +1684,29 @@ static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
         *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled = true
     } else if (strstr(cnm, "WillowPlayerInput")) {
         *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro = true
+    }
+
+    if (!f || g_aim_fn_logged >= 50) return;
+    uint64_t fn = (uint64_t)(uintptr_t)f;
+    if (fn < 0x1000000000ull || fn >= 0x1a00000000ull) return;
+    uint32_t fidx = rd32(fn + 0x48);
+    if (fidx < (uint32_t)g_cheat_off) return;
+    uint32_t rel = fidx - (uint32_t)g_cheat_off;
+
+    for (int i = 0; i < 64; i++) {
+        if (g_aim_fn_seen[i] == rel) return;
+    }
+    g_aim_fn_seen[g_aim_fn_pos & 63] = rel;
+    g_aim_fn_pos++;
+
+    char fnm[96] = "";
+    if (!names_get(rel, fnm, sizeof fnm)) return;
+    if (bl2_name_has_ci(fnm, "Aim") || bl2_name_has_ci(fnm, "Gyro") ||
+        bl2_name_has_ci(fnm, "Zoom") || bl2_name_has_ci(fnm, "Target") ||
+        bl2_name_has_ci(fnm, "Snap")) {
+        uint64_t native_fn = rd64(fn + 0xa0);
+        cheat_log("[bl2-patch] %s.%s native=0x%lx", cnm, fnm, (unsigned long)native_fn);
+        g_aim_fn_logged++;
     }
 }
 
