@@ -1646,23 +1646,34 @@ static void bl2_find_turn_offsets(void) {
     }
 }
 
+static int g_fov_off = -1;
+static double g_smooth_dx, g_smooth_dy;
+static double g_rem_p, g_rem_y;
+
 static void bl2_apply_direct_touch_look(void) {
     if (!dm_touch_look_drain || !g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
-    double dx = 0.0, dy = 0.0;
-    dm_touch_look_drain(&dx, &dy);
-    if (dx == 0.0 && dy == 0.0) return;
+    double raw_dx = 0.0, raw_dy = 0.0;
+    dm_touch_look_drain(&raw_dx, &raw_dy);
+
+    // Light exponential smoothing blends bursty Android touch samples into silky frame-to-frame motion
+    g_smooth_dx = g_smooth_dx * 0.45 + raw_dx * 0.55;
+    g_smooth_dy = g_smooth_dy * 0.45 + raw_dy * 0.55;
+    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
+    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
+    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
         g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
         g_mirrors_done  = 0;
+        g_fov_off       = -1;
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
-        for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
+            for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
                 uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
                 if (o < 0x108c000000ull || o >= 0x1a00000000ull) continue;
                 if (rd64(o + 0x50) != g_pc_cls) continue;
@@ -1677,13 +1688,24 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
+    // Resolve FOVAngle float property once so ADS / scope zoom scales sensitivity automatically
+    if (g_fov_off == -1) {
+        g_fov_off = -2;
+        int esz = 0;
+        for (uint64_t c = g_pc_cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
+            int off = prop_off(c, "FOVAngle", &esz);
+            if (off > 0 && off < 0x1000 && esz == 4) {
+                g_fov_off = off;
+                cheat_log("[bl2-rot] LOCKED FOVAngle @+0x%x", g_fov_off);
+                break;
+            }
+        }
+    }
 
-    // Normalize 0..65535 into signed -32768..+32767 so crossing 0 downward never wraps to +65535!
+    volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
     int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
     int32_t cur_y = rot[1];
 
-    // Once both Pitch and Yaw are non-zero, also capture every mirror copy in PlayerController
     if (!g_mirrors_done && cur_p != 0 && cur_y != 0) {
         g_mirrors_done = 1;
         for (int off = 0xb0; off <= 0x600; off += 4) {
@@ -1699,21 +1721,36 @@ static void bl2_apply_direct_touch_look(void) {
         }
     }
 
-        // Ignore microscopic finger tremor (< ~0.25 dp) so holding aim never vibrates
-    if (dx > -0.00015 && dx < 0.00015) dx = 0.0;
-    if (dy > -0.00015 && dy < 0.00015) dy = 0.0;
-    if (dx == 0.0 && dy == 0.0) return;
-
-        static double urot_scale = -1.0;
+    static double urot_scale = -1.0;
     if (urot_scale < 0.0) {
         const char *se = getenv("DM_SWIPE_SENS");
-        double v = (se && *se) ? atof(se) : 75000.0;
-        urot_scale = (v > 0.0) ? v : 75000.0;
+        double v = (se && *se) ? atof(se) : 55000.0;
+        urot_scale = (v > 0.0) ? v : 55000.0;
     }
-    int32_t pitch = cur_p - (int32_t)(dy * urot_scale);
+
+    // Scale sensitivity by current FOV / 90.0 (e.g. 45 deg ADS = 0.5x speed, 22 deg scope = 0.25x speed)
+    double fov_mult = 1.0;
+    if (g_fov_off > 0) {
+        float fov = *(volatile float *)(uintptr_t)(g_pc_inst + g_fov_off);
+        if (fov > 5.0f && fov < 140.0f) {
+            fov_mult = (double)fov / 90.0;
+        }
+    }
+
+    // Accumulate sub-unit remainders so slow micro-swipes never stair-step or drop movement
+    g_rem_p -= g_smooth_dy * urot_scale * fov_mult;
+    g_rem_y += g_smooth_dx * urot_scale * fov_mult;
+    int32_t step_p = (int32_t)g_rem_p;
+    int32_t step_y = (int32_t)g_rem_y;
+    g_rem_p -= (double)step_p;
+    g_rem_y -= (double)step_y;
+
+    if (step_p == 0 && step_y == 0) return;
+
+    int32_t pitch = cur_p + step_p;
     if (pitch > 16000)  pitch = 16000;
     if (pitch < -16000) pitch = -16000;
-    int32_t yaw = cur_y + (int32_t)(dx * urot_scale);
+    int32_t yaw = cur_y + step_y;
 
     for (int k = 0; k < g_num_pitch; k++) {
         *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_pitch_offs[k]) = pitch;
@@ -1722,7 +1759,6 @@ static void bl2_apply_direct_touch_look(void) {
         *(volatile int32_t *)(uintptr_t)(g_pc_inst + g_yaw_offs[k]) = yaw;
     }
 }
-
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
