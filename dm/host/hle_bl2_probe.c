@@ -1631,32 +1631,34 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
 static int g_turn_off = -1, g_lookup_off = -1;
+static uint64_t g_input_cls;
 
-static void bl2_probe_input_floats(uint64_t cls) {
-    for (uint64_t c = cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
-        char scnm[64] = "?";
-        uint32_t sidx = rd32(c + 0x48);
-        if (sidx >= (uint32_t)g_cheat_off) names_get((uint64_t)(sidx - g_cheat_off), scnm, sizeof scnm);
+static void bl2_find_turn_offsets(void) {
+    for (int32_t i = 0; i < g_gobj_num; i++) {
+        uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
+        if (o < 0x1000000000ull || o >= 0x1a00000000ull) continue;
+        int esz = (int)rd32(o + 0x6c);
+        int off = (int)rd32(o + 0x7c);
+        if (esz != 4 || off <= 0 || off > 0x2000) continue;
 
-        for (uint64_t f = rd64(c + 0x58); f >= 0x1000000000ull && f < 0x1a00000000ull; f = rd64(f + 0x38)) {
-            uint64_t fcls = rd64(f + 0x50);
-            if (fcls < 0x1000000000ull || fcls >= 0x1a00000000ull) continue;
-            char fcn[48] = "";
-            uint32_t fcidx = rd32(fcls + 0x48);
-            if (fcidx < (uint32_t)g_cheat_off || !names_get((uint64_t)(fcidx - g_cheat_off), fcn, sizeof fcn)) continue;
-            if (strcmp(fcn, "FloatProperty") != 0) continue;
-
-            char fnm[64] = "";
-            uint32_t fnidx = rd32(f + 0x48);
-            if (fnidx < (uint32_t)g_cheat_off || !names_get((uint64_t)(fnidx - g_cheat_off), fnm, sizeof fnm)) continue;
-            int off = (int)rd32(f + 0x7c);
-            cheat_log("[bl2-rot] %s.%s @+0x%x", scnm, fnm, off);
+        if (cheat_name_is(o, "aTurn")) {
+            g_turn_off = off;
+            g_input_cls = rd64(o + 0x40);
+            cheat_log("[bl2-rot] FOUND aTurn @+0x%x owner=0x%llx", g_turn_off, (unsigned long long)g_input_cls);
+        } else if (cheat_name_is(o, "aLookUp")) {
+            g_lookup_off = off;
+            if (!g_input_cls) g_input_cls = rd64(o + 0x40);
+            cheat_log("[bl2-rot] FOUND aLookUp @+0x%x owner=0x%llx", g_lookup_off, (unsigned long long)g_input_cls);
         }
+    }
+    if (g_turn_off <= 0 || g_lookup_off <= 0) {
+        cheat_log("[bl2-rot] aTurn/aLookUp not found (turn=%d lookup=%d)", g_turn_off, g_lookup_off);
     }
 }
 
 static void bl2_apply_direct_touch_look(void *o) {
-    if (!o || !dm_touch_look_drain || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
+    if (!o || !dm_touch_look_drain || g_turn_off <= 0 || g_lookup_off <= 0) return;
+    if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
     uint64_t obj = (uint64_t)(uintptr_t)o;
     if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) return;
@@ -1664,13 +1666,11 @@ static void bl2_apply_direct_touch_look(void *o) {
     uint64_t cls = rd64(obj + 0x50);
     if (cls < 0x1000000000ull || cls >= 0x1a00000000ull) return;
 
-    uint32_t nidx = rd32(cls + 0x48);
-    if (nidx < (uint32_t)g_cheat_off) return;
-
-    char cnm[64] = "";
-    if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) return;
-    if (!strstr(cnm, "WillowPlayerInput")) return;
-    if (g_turn_off <= 0 || g_lookup_off <= 0) return;
+    int is_input = 0;
+    for (uint64_t c = cls; c >= 0x1000000000ull && c < 0x1a00000000ull; c = rd64(c + 0x38)) {
+        if (c == g_input_cls) { is_input = 1; break; }
+    }
+    if (!is_input) return;
 
     double dx = 0.0, dy = 0.0;
     dm_touch_look_drain(&dx, &dy);
@@ -1826,20 +1826,7 @@ static int cheat_scan(void) {
     cheat_log("就绪：类 %llx 实例 %llx ProcessEvent %s @ %llx，名字表 %llu 项（偏移 %d）",
               (unsigned long long)cls, (unsigned long long)g_cheat_inst, sn,
               (unsigned long long)pe, (unsigned long long)g_names_n, g_cheat_off);
-    for (int32_t i = 0; i < g_gobj_num; i++) {
-        uint64_t obj = rd64(g_gobj_data + (uint64_t)i * 8);
-        if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) continue;
-        uint64_t cls = rd64(obj + 0x50);
-        if (cls < 0x1000000000ull || cls >= 0x1a00000000ull) continue;
-        uint32_t nidx = rd32(cls + 0x48);
-        if (nidx < (uint32_t)g_cheat_off) continue;
-        char cnm[64] = "";
-        if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) continue;
-        if (strstr(cnm, "WillowPlayerInput")) {
-            bl2_probe_input_floats(cls);
-            break;
-        }
-    }
+    bl2_find_turn_offsets();
         if (!g_cheat_inst) cheat_log("没有 CheatManager 实例：命令要等进入游戏后才会生效");
     __atomic_store_n(&g_cheat_state, 1, __ATOMIC_RELEASE);
     return 1;
