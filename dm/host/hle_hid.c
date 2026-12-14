@@ -1025,8 +1025,9 @@ static void six_trace(const SixAxisState *s, uint32_t h, int why) {
 
 static struct {
     double px, py;
-    double yaw, pitch; // cumulative orientation in radians
+    double yaw, pitch;
     uint64_t t_read;
+    uint64_t t_swipe;
 } g_bl2_tl;
 
 __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
@@ -1036,11 +1037,10 @@ __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float 
     uint64_t now = now_ns();
     if (!g_bl2_tl.t_read || now - g_bl2_tl.t_read > 250000000ull) {
         g_bl2_tl.px = g_bl2_tl.py = 0;
-        pthread_mutex_unlock(&g_six_mu);
-        return 0;
     }
     g_bl2_tl.px += (double)dx_dp * k;
     g_bl2_tl.py += (double)dy_dp * k;
+    g_bl2_tl.t_swipe = now;
     pthread_mutex_unlock(&g_six_mu);
     return 1;
 }
@@ -1089,6 +1089,12 @@ static void bl2_tl_apply(SixAxisState *s, uint32_t h, int why) {
     s->dir[0] = cy;       s->dir[1] = sy * sp;  s->dir[2] = sy * cp;
     s->dir[3] = 0.0f;     s->dir[4] = cp;       s->dir[5] = -sp;
     s->dir[6] = -sy;      s->dir[7] = cy * sp;  s->dir[8] = cy * cp;
+}
+
+int dm_touch_look_active(void) {
+    uint64_t now = now_ns();
+    return (g_bl2_tl.px != 0.0 || g_bl2_tl.py != 0.0 ||
+            (g_bl2_tl.t_swipe && now - g_bl2_tl.t_swipe < 40000000ull));
 }
 
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
