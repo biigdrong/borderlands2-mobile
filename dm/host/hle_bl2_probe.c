@@ -1634,53 +1634,48 @@ static void bl2_force_aim_and_motion(void) {
     g_aim_next_ms = t + 500;
     cheat_refresh();
 
+    static const char *PROPS[] = {
+        "bEnableAimAssist", "bAimAssist", "bAutoAim", "bAutoAimEnabled",
+        "bUseMotionControls", "bMotionControls", "bEnableMotionControls",
+        "bUseGyro", "bGyroAiming", "bEnableGyro", NULL
+    };
+
     int log_now = !g_aim_dumped;
-    int logged = 0;
-    for (int32_t i = 0; i < g_gobj_num; i++) {
-        uint64_t item = rd64(g_gobj_data + (uint64_t)i * 8);
-        if (!item) continue;
-        uint64_t icls = rd64(item + 0x30);
-        if (!icls) continue;
-        char icn[64] = "";
-        if (!names_get((uint64_t)(rd32(icls + 0x28) - g_cheat_off), icn, sizeof icn)) continue;
-        if (!strstr(icn, "Property")) continue;
+    int hits = 0;
 
-        char nm[80] = "";
-        if (!names_get((uint64_t)(rd32(item + 0x28) - g_cheat_off), nm, sizeof nm)) continue;
-        if (!bl2_is_aim_or_motion(nm)) continue;
-        if (bl2_name_has_ci(nm, "Sensitiv") || bl2_name_has_ci(nm, "Scale") || bl2_name_has_ci(nm, "Invert")) continue;
+    for (int32_t j = 0; j < g_gobj_num; j++) {
+        uint64_t obj = rd64(g_gobj_data + (uint64_t)j * 8);
+        if (!obj) continue;
+        uint64_t cls = rd64(obj + 0x50);
+        if (!cls) continue;
 
-        uint64_t owner = rd64(item + 0x20);
-        int esz = (int)rd32(item + 0x6c);
-        int off = (int)rd32(item + 0x7c);
-        if (!owner || off <= 0 || off > 0x3000) continue;
-
-        if (log_now && logged < 60) {
-            char onm[64] = "?";
-            names_get((uint64_t)(rd32(owner + 0x28) - g_cheat_off), onm, sizeof onm);
-            cheat_log("[bl2-aim] %s %s.%s @+0x%x esz=%d", icn, onm, nm, off, esz);
-            logged++;
-        }
-
-        if (strcmp(icn, "BoolProperty") != 0 && strcmp(icn, "IntProperty") != 0 && strcmp(icn, "ByteProperty") != 0)
+        char cnm[64] = "";
+        if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) continue;
+        if (!strstr(cnm, "WillowPlayerController") &&
+            !strstr(cnm, "WillowPlayerInput") &&
+            !strstr(cnm, "WillowProfileSettings") &&
+            !strstr(cnm, "WillowGameViewportClient"))
             continue;
 
-        for (int32_t j = 0; j < g_gobj_num; j++) {
-            uint64_t obj = rd64(g_gobj_data + (uint64_t)j * 8);
-            if (!obj || rd64(obj + 0x30) != owner) continue;
-            if (strcmp(icn, "BoolProperty") == 0 && esz == 4) {
-                uint32_t mask = (uint32_t)rd32(item + 0x88);
-                volatile uint32_t *wp = (volatile uint32_t *)(uintptr_t)(obj + off);
-                *wp |= (mask ? mask : 1u);
-            } else if (esz == 1) {
+        for (int k = 0; PROPS[k]; k++) {
+            int esz = 0;
+            int off = prop_off(cls, PROPS[k], &esz);
+            if (off <= 0 || off > 0x3000) continue;
+            if (log_now) {
+                cheat_log("[bl2-aim] HIT %s.%s @+0x%x esz=%d", cnm, PROPS[k], off, esz);
+            }
+            if (esz == 1) {
                 *(volatile uint8_t *)(uintptr_t)(obj + off) = 1;
+                hits++;
             } else if (esz == 4) {
-                *(volatile int32_t *)(uintptr_t)(obj + off) = 1;
+                *(volatile uint32_t *)(uintptr_t)(obj + off) |= 1u;
+                hits++;
             }
         }
     }
+
     if (log_now) {
-        cheat_log("[bl2-aim] fixed scan: gobj=%d logged=%d", g_gobj_num, logged);
+        cheat_log("[bl2-aim] prop_off scan done: gobj=%d hits=%d", g_gobj_num, hits);
         g_aim_dumped = 1;
     }
 }
