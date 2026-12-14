@@ -1630,8 +1630,6 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
-extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
-
 static int g_turn_off = -1, g_lookup_off = -1;
 static uint64_t g_input_cls, g_input_inst;
 
@@ -1683,7 +1681,7 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_input_inst) return;
 
-    const float UINPUT_SCALE = 1800.0f;
+    const float UINPUT_SCALE = 12000.0f;
     *(volatile float *)(uintptr_t)(g_input_inst + g_turn_off)   += (float)(dx * UINPUT_SCALE);
     *(volatile float *)(uintptr_t)(g_input_inst + g_lookup_off) -= (float)(dy * UINPUT_SCALE);
 }
@@ -1692,8 +1690,8 @@ static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
-    bl2_apply_direct_touch_look();
     g_pe_orig(o, f, p, r);
+    bl2_apply_direct_touch_look();
 }
 
 // 最小 ARM64 hook：目标前 16 字节搬到跳板（+ ldr x16/br 回 target+16），再在目标写 ldr x16/br 到 hook
