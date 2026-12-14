@@ -1620,9 +1620,6 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-static uint32_t g_aim_seen, g_aim_last, g_aim_mask;
-static uint32_t g_gyro_seen, g_gyro_last, g_gyro_mask;
-
 static void bl2_force_aim_and_motion(void *o) {
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
     uint64_t obj = (uint64_t)(uintptr_t)o;
@@ -1633,39 +1630,9 @@ static void bl2_force_aim_and_motion(void *o) {
     if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) return;
 
     if (strstr(cnm, "WillowPlayerController")) {
-        volatile uint32_t *wp = (volatile uint32_t *)(uintptr_t)(obj + 0xdd4);
-        uint32_t cur = *wp;
-        if (!g_aim_seen) {
-            g_aim_seen = 1;
-            g_aim_last = cur;
-            cheat_log("[bl2-aim] Controller +0xdd4 init=0x%08x", cur);
-        } else if (cur != g_aim_last) {
-            uint32_t diff = g_aim_last ^ cur;
-            g_aim_mask |= diff;
-            cheat_log("[bl2-aim] Controller +0xdd4 changed 0x%08x -> 0x%08x (mask=0x%08x)", g_aim_last, cur, g_aim_mask);
-            g_aim_last = cur;
-        }
-        if (g_aim_mask && (cur & g_aim_mask) != g_aim_mask) {
-            *wp = cur | g_aim_mask;
-            g_aim_last = *wp;
-        }
+        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled = true
     } else if (strstr(cnm, "WillowPlayerInput")) {
-        volatile uint32_t *wp = (volatile uint32_t *)(uintptr_t)(obj + 0x1e8);
-        uint32_t cur = *wp;
-        if (!g_gyro_seen) {
-            g_gyro_seen = 1;
-            g_gyro_last = cur;
-            cheat_log("[bl2-aim] Input +0x1e8 init=0x%08x", cur);
-        } else if (cur != g_gyro_last) {
-            uint32_t diff = g_gyro_last ^ cur;
-            g_gyro_mask |= diff;
-            cheat_log("[bl2-aim] Input +0x1e8 changed 0x%08x -> 0x%08x (mask=0x%08x)", g_gyro_last, cur, g_gyro_mask);
-            g_gyro_last = cur;
-        }
-        if (g_gyro_mask && (cur & g_gyro_mask) != g_gyro_mask) {
-            *wp = cur | g_gyro_mask;
-            g_gyro_last = *wp;
-        }
+        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro = true
     }
 }
 
