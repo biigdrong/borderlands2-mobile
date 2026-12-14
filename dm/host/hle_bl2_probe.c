@@ -1630,7 +1630,7 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
-static int g_rot_off = -1;
+static int g_turn_off = -1, g_lookup_off = -1, g_in_probed;
 
 static void bl2_apply_direct_touch_look(void *o) {
     if (!o || !dm_touch_look_drain || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
@@ -1646,27 +1646,24 @@ static void bl2_apply_direct_touch_look(void *o) {
 
     char cnm[64] = "";
     if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) return;
-    if (!strstr(cnm, "WillowPlayerController")) return;
+    if (!strstr(cnm, "WillowPlayerInput")) return;
 
-    if (g_rot_off < 0) {
+    if (!g_in_probed) {
+        g_in_probed = 1;
         int esz = 0;
-        g_rot_off = prop_off(cls, "Rotation", &esz);
-        if (g_rot_off > 0) cheat_log("[bl2-rot] resolved WillowPlayerController.Rotation @+0x%x (esz=%d)", g_rot_off, esz);
+        g_turn_off   = prop_off(cls, "aTurn", &esz);
+        g_lookup_off = prop_off(cls, "aLookUp", &esz);
+        cheat_log("[bl2-rot] WillowPlayerInput aTurn=+0x%x aLookUp=+0x%x", g_turn_off, g_lookup_off);
     }
-    if (g_rot_off <= 0) return;
+    if (g_turn_off <= 0 || g_lookup_off <= 0) return;
 
     double dx = 0.0, dy = 0.0;
     dm_touch_look_drain(&dx, &dy);
     if (dx == 0.0 && dy == 0.0) return;
 
-    // Unreal Engine 3 FRotator: int32 Pitch (+0), int32 Yaw (+4), int32 Roll (+8); 65536 = 360 deg
-    const double UROT_SCALE = 140000.0;
-    volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(obj + g_rot_off);
-    int32_t pitch = rot[0] - (int32_t)(dy * UROT_SCALE);
-    if (pitch > 16000)  pitch = 16000;  // clamp ~88 deg up
-    if (pitch < -16000) pitch = -16000; // clamp ~88 deg down
-    rot[0] = pitch;
-    rot[1] = rot[1] + (int32_t)(dx * UROT_SCALE);
+    const float UINPUT_SCALE = 1800.0f;
+    *(volatile float *)(uintptr_t)(obj + g_turn_off)   += (float)(dx * UINPUT_SCALE);
+    *(volatile float *)(uintptr_t)(obj + g_lookup_off) -= (float)(dy * UINPUT_SCALE);
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
