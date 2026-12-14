@@ -1639,25 +1639,20 @@ static void bl2_find_turn_offsets(void) {
         if (!g_pc_cls && cheat_name_is(o, "WillowPlayerController") && cheat_has_member(o)) {
             g_pc_cls = o;
             cheat_log("[bl2-rot] LOCKED WillowPlayerController cls=0x%llx", (unsigned long long)g_pc_cls);
-        }
-        int esz = (int)rd32(o + 0x6c);
-        int off = (int)rd32(o + 0x7c);
-        if (esz == 12 && off > 0x60 && off < 0x200 && cheat_name_is(o, "Rotation")) {
-            g_rot_off = off;
-            cheat_log("[bl2-rot] LOCKED Actor.Rotation @+0x%x", g_rot_off);
+            break;
         }
     }
 }
 
 static void bl2_apply_direct_touch_look(void) {
-    if (!dm_touch_look_drain || !g_pc_cls || g_rot_off <= 0) return;
+    if (!dm_touch_look_drain || !g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
     double dx = 0.0, dy = 0.0;
     dm_touch_look_drain(&dx, &dy);
     if (dx == 0.0 && dy == 0.0) return;
 
-    // Re-locate live WillowPlayerController if needed
+    // Re-locate live WillowPlayerController (skipping dummy 0x108b000000 and Default__ CDO)
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
         if (g_gobj_sym) {
@@ -1665,18 +1660,20 @@ static void bl2_apply_direct_touch_look(void) {
             g_gobj_num = rd32(g_gobj_sym + 8);
             for (int32_t i = 0; i < g_gobj_num; i++) {
                 uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
-                if (o < 0x1000000000ull || o >= 0x1a00000000ull) continue;
-                if (rd64(o + 0x50) == g_pc_cls && !cheat_name_is(o, "Default__WillowPlayerController")) {
-                    g_pc_inst = o;
-                    cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
-                    break;
-                }
+                if (o <= 0x108b000000ull || o >= 0x1a00000000ull) continue;
+                if (rd64(o + 0x50) != g_pc_cls) continue;
+                if (cheat_name_is(o, "Default__WillowPlayerController")) continue;
+                uint64_t outer = rd64(o + 0x40);
+                if (outer < 0x1000000000ull || outer >= 0x1a00000000ull) continue;
+                g_pc_inst = o;
+                cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
+                break;
             }
         }
     }
     if (!g_pc_inst) return;
 
-    // Unreal Engine 3 FRotator: int32 Pitch (+0), int32 Yaw (+4), int32 Roll (+8); 65536 = 360 deg
+    // Unreal Engine 3 FRotator at +0xa4: int32 Pitch (+0), int32 Yaw (+4), int32 Roll (+8)
     const double UROT_SCALE = 150000.0;
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + g_rot_off);
     int32_t pitch = rot[0] - (int32_t)(dy * UROT_SCALE);
