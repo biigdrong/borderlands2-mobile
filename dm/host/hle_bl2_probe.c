@@ -1629,6 +1629,7 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
 }
 static int g_pitch_offs[8], g_num_pitch;
 static int g_yaw_offs[8], g_num_yaw;
+static int g_mirrors_done;
 static uint64_t g_pc_cls, g_pc_inst;
 
 extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
@@ -1655,8 +1656,9 @@ static void bl2_apply_direct_touch_look(void) {
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
-        g_num_pitch = 0;
-        g_num_yaw = 0;
+        g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
+        g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
+        g_mirrors_done  = 0;
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
@@ -1677,10 +1679,9 @@ static void bl2_apply_direct_touch_look(void) {
 
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
 
-    // Collect ALL pitch and yaw copies in PlayerController once both angles are non-zero
-    if (g_num_pitch == 0 && rot[0] != 0 && rot[1] != 0) {
-        g_pitch_offs[g_num_pitch++] = 0xa4;
-        g_yaw_offs[g_num_yaw++]     = 0xa8;
+    // Once both Pitch and Yaw are non-zero, also capture every mirror copy in PlayerController
+    if (!g_mirrors_done && rot[0] != 0 && rot[1] != 0) {
+        g_mirrors_done = 1;
         for (int off = 0xb0; off <= 0x600; off += 4) {
             int32_t v = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off);
             if (v == rot[0] && g_num_pitch < 8) {
