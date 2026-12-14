@@ -1620,49 +1620,68 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-static int g_ui_log_cnt;
-static uint32_t g_last_pe_idx[64];
-static int g_last_pe_pos;
+static int g_gyro_code_scanned;
+
+static void bl2_scan_gyro_checks(void) {
+    if (g_gyro_code_scanned) return;
+    g_gyro_code_scanned = 1;
+
+    // Scan the loaded main executable segment for LDR Wt, [Xn, #0x1e8] (0xb941e800 mask 0xffc00000)
+    // followed within 4 instructions by TBNZ/TBZ on bit 6 or bit 9, or TST #0x40 / #0x200
+    uintptr_t pe = (uintptr_t)g_pe_orig;
+    if (!pe) return;
+    uintptr_t start = (pe & ~(uintptr_t)0xfff) - 0x600000;
+    uintptr_t end   = start + 0x3800000;
+
+    int found = 0;
+    for (uintptr_t p = start; p + 20 < end; p += 4) {
+        uint32_t ins = *(const uint32_t *)p;
+        if ((ins & 0xffc00000u) != 0xb941e800u) continue; // LDR Wt, [Xn, #0x1e8]
+        uint32_t rt = ins & 0x1fu;
+        for (int k = 1; k <= 5; k++) {
+            uint32_t ins2 = *(const uint32_t *)(p + k * 4);
+            // Check TBNZ/TBZ Wt, #bit, label  ((ins2 & 0x7e000000) == 0x36000000)
+            if ((ins2 & 0x7e000000u) == 0x36000000u && (ins2 & 0x1fu) == rt) {
+                uint32_t bit = ((ins2 >> 19) & 0x1fu) | ((ins2 >> 26) & 0x20u);
+                if (bit == 6 || bit == 9) {
+                    cheat_log("[bl2-patch] site %d: ldr@0x%lx branch@0x%lx ins=0x%08x bit=%u",
+                              found, (unsigned long)(p - start), (unsigned long)(p + k * 4 - start), ins2, bit);
+                    found++;
+                }
+            }
+            // Also check ANDS/TST Wzr, Wt, #imm ((ins2 & 0x7fe0001f) == 0x7200001f)
+            if ((ins2 & 0x7fe0001fu) == 0x7200001fu && ((ins2 >> 5) & 0x1fu) == rt) {
+                cheat_log("[bl2-patch] site %d (tst): ldr@0x%lx tst@0x%lx ins=0x%08x next=0x%08x",
+                          found, (unsigned long)(p - start), (unsigned long)(p + k * 4 - start), ins2, *(const uint32_t *)(p + (k + 1) * 4));
+                found++;
+            }
+        }
+    }
+    cheat_log("[bl2-patch] scan complete: found=%d", found);
+}
 
 static void bl2_intercept_aim_and_motion(void *o, void *f, void *p) {
+    (void)f; (void)p;
     if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
+    bl2_scan_gyro_checks();
 
     uint64_t obj = (uint64_t)(uintptr_t)o;
+    if (obj < 0x1000000000ull || obj >= 0x1a00000000ull) return;
+
     uint64_t cls = rd64(obj + 0x50);
-    if (!cls) return;
+    if (cls < 0x1000000000ull || cls >= 0x1a00000000ull) return;
+
+    uint32_t nidx = rd32(cls + 0x48);
+    if (nidx < (uint32_t)g_cheat_off) return;
 
     char cnm[64] = "";
-    if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) return;
+    if (!names_get((uint64_t)(nidx - g_cheat_off), cnm, sizeof cnm)) return;
 
     if (strstr(cnm, "WillowPlayerController")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled
+        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 0x00000100u; // bAutoAimEnabled = true
     } else if (strstr(cnm, "WillowPlayerInput")) {
-        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro
+        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 0x00000240u; // bUseGyro = true
     }
-
-    if (!f || g_ui_log_cnt >= 80) return;
-    if (!bl2_name_has_ci(cnm, "GFx") && !bl2_name_has_ci(cnm, "Menu") && !bl2_name_has_ci(cnm, "Option")) return;
-
-    uint64_t fn = (uint64_t)(uintptr_t)f;
-    uint32_t idx = (uint32_t)(rd32(fn + 0x48) - g_cheat_off);
-    char fnm[96] = "";
-    if (!names_get(idx, fnm, sizeof fnm)) return;
-
-    if (bl2_name_has_ci(fnm, "Tick") || bl2_name_has_ci(fnm, "Timer") ||
-        bl2_name_has_ci(fnm, "Anim") || bl2_name_has_ci(fnm, "Update") ||
-        bl2_name_has_ci(fnm, "Render") || bl2_name_has_ci(fnm, "Draw")) return;
-
-    for (int i = 0; i < 64; i++) {
-        if (g_last_pe_idx[i] == idx) return;
-    }
-    g_last_pe_idx[g_last_pe_pos & 63] = idx;
-    g_last_pe_pos++;
-
-    uint32_t p0 = p ? rd32((uint64_t)(uintptr_t)p) : 0;
-    uint32_t p1 = p ? rd32((uint64_t)(uintptr_t)p + 4) : 0;
-    uint32_t p2 = p ? rd32((uint64_t)(uintptr_t)p + 8) : 0;
-    cheat_log("[bl2-ui] %s.%s p0=0x%x p1=0x%x p2=0x%x", cnm, fnm, p0, p1, p2);
-    g_ui_log_cnt++;
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
