@@ -1620,63 +1620,19 @@ static int bl2_name_has_ci(const char *s, const char *sub) {
     return 0;
 }
 
-static int bl2_is_aim_or_motion(const char *nm) {
-    return bl2_name_has_ci(nm, "AimAssist") ||
-           bl2_name_has_ci(nm, "AutoAim") ||
-           bl2_name_has_ci(nm, "Motion") ||
-           bl2_name_has_ci(nm, "Gyro");
-}
+static void bl2_force_aim_and_motion(void *o) {
+    if (!o || __atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
+    uint64_t obj = (uint64_t)(uintptr_t)o;
+    uint64_t cls = rd64(obj + 0x50);
+    if (!cls) return;
 
-static void bl2_force_aim_and_motion(void) {
-    if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !cheat_names_ok()) return;
-    int64_t t = now_ms();
-    if (t < g_aim_next_ms) return;
-    g_aim_next_ms = t + 500;
-    cheat_refresh();
+    char cnm[64] = "";
+    if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) return;
 
-    static const char *PROPS[] = {
-        "bEnableAimAssist", "bAimAssist", "bAutoAim", "bAutoAimEnabled",
-        "bUseMotionControls", "bMotionControls", "bEnableMotionControls",
-        "bUseGyro", "bGyroAiming", "bEnableGyro", NULL
-    };
-
-    int log_now = !g_aim_dumped;
-    int hits = 0;
-
-    for (int32_t j = 0; j < g_gobj_num; j++) {
-        uint64_t obj = rd64(g_gobj_data + (uint64_t)j * 8);
-        if (!obj) continue;
-        uint64_t cls = rd64(obj + 0x50);
-        if (!cls) continue;
-
-        char cnm[64] = "";
-        if (!names_get((uint64_t)(rd32(cls + 0x48) - g_cheat_off), cnm, sizeof cnm)) continue;
-        if (!strstr(cnm, "WillowPlayerController") &&
-            !strstr(cnm, "WillowPlayerInput") &&
-            !strstr(cnm, "WillowProfileSettings") &&
-            !strstr(cnm, "WillowGameViewportClient"))
-            continue;
-
-        for (int k = 0; PROPS[k]; k++) {
-            int esz = 0;
-            int off = prop_off(cls, PROPS[k], &esz);
-            if (off <= 0 || off > 0x3000) continue;
-            if (log_now) {
-                cheat_log("[bl2-aim] HIT %s.%s @+0x%x esz=%d", cnm, PROPS[k], off, esz);
-            }
-            if (esz == 1) {
-                *(volatile uint8_t *)(uintptr_t)(obj + off) = 1;
-                hits++;
-            } else if (esz == 4) {
-                *(volatile uint32_t *)(uintptr_t)(obj + off) |= 1u;
-                hits++;
-            }
-        }
-    }
-
-    if (log_now) {
-        cheat_log("[bl2-aim] prop_off scan done: gobj=%d hits=%d", g_gobj_num, hits);
-        g_aim_dumped = 1;
+    if (strstr(cnm, "WillowPlayerController")) {
+        *(volatile uint32_t *)(uintptr_t)(obj + 0xdd4) |= 1u; // bAutoAimEnabled
+    } else if (strstr(cnm, "WillowPlayerInput")) {
+        *(volatile uint32_t *)(uintptr_t)(obj + 0x1e8) |= 1u; // bUseGyro
     }
 }
 
@@ -1684,7 +1640,7 @@ static void pe_hook(void *o, void *f, void *p, void *r) {
     __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
-    bl2_force_aim_and_motion();
+    bl2_force_aim_and_motion(o);
     g_pe_orig(o, f, p, r);
 }
 
