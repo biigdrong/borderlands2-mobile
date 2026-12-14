@@ -1721,17 +1721,26 @@ static void bl2_apply_direct_touch_look(void) {
         urot_scale = (v > 0.0) ? v : 55000.0;
     }
 
-    // Scale sensitivity by live sniper/ADS FOV (PlayerCamera.FOVAngle / 85.0)
-    double fov_mult = 1.0;
-    if (g_cam_off > 0 && g_cam_fov_off > 0) {
+    // Read live zoomed FOV from PlayerCamera (minimum valid float in CameraCache +0x870..+0x960)
+    float live_fov = 85.0f;
+    if (g_cam_off > 0) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
         if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
-            float fov = *(volatile float *)(uintptr_t)(cam + g_cam_fov_off);
-            if (fov > 5.0f && fov < 140.0f) {
-                fov_mult = (double)fov / 85.0;
-                if (fov < 50.0f) fov_mult *= 0.65; // extra precision for sniper scopes
+            for (int off = 0x870; off <= 0x960; off += 4) {
+                float f = *(volatile float *)(uintptr_t)(cam + off);
+                if (f >= 5.0f && f < live_fov) {
+                    live_fov = f;
+                }
             }
         }
+    }
+
+    double fov_mult = (double)live_fov / 85.0;
+    if (live_fov < 55.0f) {
+        // Extra precision & smoothing when zoomed into ADS / sniper scopes
+        fov_mult *= 0.55;
+        g_smooth_dx = g_smooth_dx * 0.50 + raw_dx * 0.50;
+        g_smooth_dy = g_smooth_dy * 0.50 + raw_dy * 0.50;
     }
 
     g_rem_p -= g_smooth_dy * urot_scale * fov_mult;
