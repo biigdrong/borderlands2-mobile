@@ -1677,7 +1677,6 @@ static void bl2_apply_direct_touch_look(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t now = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    if (g_last_rot_ns && (now - g_last_rot_ns) < 12000000ull) return;
     g_last_rot_ns = now;
 
     double raw_dx = 0.0, raw_dy = 0.0;

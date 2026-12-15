@@ -866,7 +866,28 @@ HLE_FORCE("_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_2
     int on = h && vib_targets(*h); info[0] = on ? 1 : 0; info[1] = on ? 1 + (*h >> 16 & 1) : 0;
 }
 #endif
+static struct {
+    double px, py;
+} g_bl2_tl;
 
+__attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
+    const char *e = getenv("DM_TOUCH_LOOK");
+    if (e && !strcmp(e, "stick")) return 0;
+    pthread_mutex_lock(&g_six_mu);
+    g_bl2_tl.px += (double)dx_dp * k;
+    g_bl2_tl.py += (double)dy_dp * k;
+    pthread_mutex_unlock(&g_six_mu);
+    return 1;
+}
+
+void dm_touch_look_drain(double *out_dx, double *out_dy) {
+    pthread_mutex_lock(&g_six_mu);
+    *out_dx = g_bl2_tl.px;
+    *out_dy = g_bl2_tl.py;
+    g_bl2_tl.px = 0.0;
+    g_bl2_tl.py = 0.0;
+    pthread_mutex_unlock(&g_six_mu);
+}
 // Six-axis sensor from the phone's own gyroscope and accelerometer (dm/android/front_android.c pushes samples, already turned to the screen's
 // frame: x right, y up, z out of the screen toward the player; gyro in revolutions/s, acceleration in G with gravity reading (0, 0, -1) when
 // lying screen up, as the Switch reports it). That frame is the handheld console's (Joy-Con rails, screen toward the player). For the full-key
@@ -1023,29 +1044,6 @@ static void six_trace(const SixAxisState *s, uint32_t h, int why) {
     }
 }
 
-static struct {
-    double px, py;
-} g_bl2_tl;
-
-__attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
-    const char *e = getenv("DM_TOUCH_LOOK");
-    if (e && !strcmp(e, "stick")) return 0;
-    pthread_mutex_lock(&g_six_mu);
-    g_bl2_tl.px += (double)dx_dp * k;
-    g_bl2_tl.py += (double)dy_dp * k;
-    pthread_mutex_unlock(&g_six_mu);
-    return 1;
-}
-
-void dm_touch_look_drain(double *out_dx, double *out_dy) {
-    pthread_mutex_lock(&g_six_mu);
-    *out_dx = g_bl2_tl.px;
-    *out_dy = g_bl2_tl.py;
-    g_bl2_tl.px = 0.0;
-    g_bl2_tl.py = 0.0;
-    pthread_mutex_unlock(&g_six_mu);
-}
-
 HLE_FORCE("_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
           "six-axis sensor handles: two for handheld, one for full key (as on the Switch, also when the phone has no gyroscope: the state then reads zero)",
           int, h_hid_SixHandles, uint32_t *h, int n, const uint32_t *id, uint32_t style) {
@@ -1076,6 +1074,30 @@ HLE_FORCE("_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiR
 HLE_FORCE("_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE", "震动；宿主不支持", void, h_hid_InitVib, const void *h) { (void)h; }
 HLE_FORCE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", "震动；宿主不支持", void, h_hid_SendVib, const void *h, const void *v) { (void)h; (void)v; }
 #endif
+
+static pthread_mutex_t g_bl2_tl_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    double px, py;
+} g_bl2_tl;
+
+__attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
+    const char *e = getenv("DM_TOUCH_LOOK");
+    if (e && !strcmp(e, "stick")) return 0;
+    pthread_mutex_lock(&g_bl2_tl_mu);
+    g_bl2_tl.px += (double)dx_dp * k;
+    g_bl2_tl.py += (double)dy_dp * k;
+    pthread_mutex_unlock(&g_bl2_tl_mu);
+    return 1;
+}
+
+void dm_touch_look_drain(double *out_dx, double *out_dy) {
+    pthread_mutex_lock(&g_bl2_tl_mu);
+    *out_dx = g_bl2_tl.px;
+    *out_dy = g_bl2_tl.py;
+    g_bl2_tl.px = 0.0;
+    g_bl2_tl.py = 0.0;
+    pthread_mutex_unlock(&g_bl2_tl_mu);
+}
 
 // 触屏：nn::hid::TouchScreenState<16> = { int64 sampling; int32 count; int32 _r; TouchState touches[16]（各 0x28） }
 // 内容由 hle_touch.c 按前端推来的触点填（布局与短按锁存见该文件）；游戏只看第 0 份，返回写入的状态份数 1
