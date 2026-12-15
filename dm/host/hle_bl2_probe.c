@@ -1632,7 +1632,8 @@ static int g_yaw_offs[8], g_num_yaw;
 static int g_mirrors_done;
 static uint64_t g_pc_cls, g_pc_inst;
 
-extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
+extern int dm_touch_look_add(float dx_dp, float dy_dp, float k);
+extern volatile double g_bl2_drain_x, g_bl2_drain_y;
 
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
@@ -1698,7 +1699,9 @@ static void bl2_apply_direct_touch_look(void) {
     if (!g_pc_inst) return;
 
     double raw_dx = 0.0, raw_dy = 0.0;
-    if (dm_touch_look_drain) dm_touch_look_drain(&raw_dx, &raw_dy);
+dm_touch_look_add(0.0f, 0.0f, -12345.0f);
+raw_dx = g_bl2_drain_x;
+raw_dy = g_bl2_drain_y;
 
     // Query live zoomed FOV from PlayerCamera->GetFOVAngle() on game thread
     float live_fov = 85.0f;

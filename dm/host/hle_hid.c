@@ -1054,27 +1054,26 @@ HLE_FORCE("_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE"
 HLE_FORCE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", "震动；宿主不支持", void, h_hid_SendVib, const void *h, const void *v) { (void)h; (void)v; }
 #endif
 static pthread_mutex_t g_bl2_tl_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
-    double px, py;
-} g_bl2_tl;
+static double g_bl2_tl_px, g_bl2_tl_py;
+__attribute__((visibility("default"))) volatile double g_bl2_drain_x, g_bl2_drain_y;
 
 __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
+    if (k == -12345.0f) {
+        pthread_mutex_lock(&g_bl2_tl_mu);
+        g_bl2_drain_x = g_bl2_tl_px;
+        g_bl2_drain_y = g_bl2_tl_py;
+        g_bl2_tl_px = 0.0;
+        g_bl2_tl_py = 0.0;
+        pthread_mutex_unlock(&g_bl2_tl_mu);
+        return 1;
+    }
     const char *e = getenv("DM_TOUCH_LOOK");
     if (e && !strcmp(e, "stick")) return 0;
     pthread_mutex_lock(&g_bl2_tl_mu);
-    g_bl2_tl.px += (double)dx_dp * k;
-    g_bl2_tl.py += (double)dy_dp * k;
+    g_bl2_tl_px += (double)dx_dp * k;
+    g_bl2_tl_py += (double)dy_dp * k;
     pthread_mutex_unlock(&g_bl2_tl_mu);
     return 1;
-}
-
-__attribute__((visibility("default"))) void dm_touch_look_drain(double *out_dx, double *out_dy) {
-    pthread_mutex_lock(&g_bl2_tl_mu);
-    *out_dx = g_bl2_tl.px;
-    *out_dy = g_bl2_tl.py;
-    g_bl2_tl.px = 0.0;
-    g_bl2_tl.py = 0.0;
-    pthread_mutex_unlock(&g_bl2_tl_mu);
 }
 
 // 触屏：nn::hid::TouchScreenState<16> = { int64 sampling; int32 count; int32 _r; TouchState touches[16]（各 0x28） }
