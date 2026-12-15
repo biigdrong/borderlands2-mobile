@@ -97,7 +97,8 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     // pause menu holds the game (nativeHold), the graceful exit (nativeQuit), the Switch operation mode live (nativeOpmode / nativeSetOpmode)
     static native void nativeHold(boolean on);
     static native boolean nativeLookDelta(float dxDp, float dyDp, float tiltSecPerDp);   // [front] the shared DoomPadView asks; D3 uses D3PadView (not in this library)
-    static native void nativeQuit();
+    static native boolean nativeIsSniperZoom();
+	static native void nativeQuit();
     static native int nativeOpmode();
     static native void nativeSetOpmode(int mode);
     static final String FRONT_DATA_DIR = BL2 ? "Borderlands2Mobile" : DOS2 ? "DivinityOriginalSin2Mobile" : TL2 ? "Torchlight2Mobile" : "Diablo3Mobile";   // Download/<this>: the player's data folder; save exports go to its saves/

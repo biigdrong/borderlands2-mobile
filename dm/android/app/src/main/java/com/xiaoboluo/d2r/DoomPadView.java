@@ -116,7 +116,9 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     private int mapKey; private boolean mapOn;
     private int lookTakenLog = -1, lookTakenLogs;   // the last path touch look took (1 host gyro, 0 stick), logged on a change
     private long lookNanos;
-    private float opacity = 1, sizeK = 1; private boolean shown = true, lookOn = true;
+    private float opacity = 1, sizeK = 1; private boolean shown = true, lookOn = true, autoAdsFire = true;
+	private long zrDownAt, sniperReleaseUntil;
+    private boolean sniperWasZoomed;
     // "split" (doom_controls, the editor's Grouped / Separate button; GitHub issue #9): every button is placed on its own: the A/B/X/Y
     // diamond is no group and the d-pad becomes four buttons. Off (default) = as before: the diamond and the d-pad move as one.
     private boolean split;
@@ -300,7 +302,7 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
         floatZone = Math.max(FLOAT_ZONE_MIN, Math.min(FLOAT_ZONE_MAX, p.getInt("float_zone", FLOAT_ZONE_DEFAULT))) / 100f;
         gearMode = p.getInt("gear_mode", GEAR_NORMAL) == GEAR_NORMAL ? GEAR_NORMAL : GEAR_FADED; gearAlpha = Math.max(1, Math.min(100, p.getInt("gear_alpha", GEAR_ALPHA_DEFAULT)));
         opacity = Math.max(5, Math.min(100, p.getInt("opacity", OPACITY_DEFAULT))) / 100f; sizeK = Math.max(60, Math.min(160, p.getInt("size", SIZE_DEFAULT))) / 100f;
-        shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); tick = p.getBoolean("tick", false);
+        shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); autoAdsFire = p.getBoolean("auto_ads_fire", true); tick = p.getBoolean("tick", false);
         autoHide = p.getBoolean("pad_autohide", false); autoHideSec = Math.max(2, Math.min(30, p.getInt("pad_autohide_s", 5)));
         if (!autoHide) autoHidden = false;
 
@@ -467,6 +469,36 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
             }
             if (c.combo != null) for (int kk : c.combo) want.add(kk);   // 组合键：和这个按钮的键一起按
         }
+		
+		long nowMs = SystemClock.uptimeMillis();
+boolean zrHeld = want.contains(KeyEvent.KEYCODE_CTRL_LEFT);
+if (autoAdsFire) {
+    if (zrHeld) {
+        if (zrDownAt == 0) zrDownAt = nowMs;
+        want.add(KeyEvent.KEYCODE_SHIFT_LEFT); // Always ADS (ZL) while holding Fire
+        boolean sniper = false;
+        try { sniper = DmActivity.nativeIsSniperZoom(); } catch (Throwable ignored) {}
+        if (sniper) {
+            want.remove(KeyEvent.KEYCODE_CTRL_LEFT); // Hold fire until release on sniper rifles!
+            sniperWasZoomed = true;
+        } else if (nowMs - zrDownAt < 140) {
+            want.remove(KeyEvent.KEYCODE_CTRL_LEFT); // Wait 140ms for ADS scope-in before shooting
+            postDelayed(() -> { synchronized (lock) { sendKeys(); } }, 145);
+        }
+    } else {
+        if (zrDownAt != 0 && sniperWasZoomed) {
+            sniperReleaseUntil = nowMs + 90; // Fire 1 sniper shot on thumb release!
+            postDelayed(() -> { synchronized (lock) { sendKeys(); } }, 95);
+        }
+        zrDownAt = 0;
+        sniperWasZoomed = false;
+    }
+    if (nowMs < sniperReleaseUntil) {
+        want.add(KeyEvent.KEYCODE_CTRL_LEFT);
+        want.add(KeyEvent.KEYCODE_SHIFT_LEFT);
+    }
+}
+
         if (l3Locked) want.add(KeyEvent.KEYCODE_BUTTON_THUMBL);   // [BL2] L3 锁定 = 一直按住
         for (Integer k : new ArrayList<>(sent)) if (!want.contains(k)) { key(k, false); sent.remove(k); }
         boolean pressed = false;

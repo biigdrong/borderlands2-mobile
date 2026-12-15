@@ -104,6 +104,7 @@ final class FrontMenu implements PauseMenu.Listener {
         {"Controls' size", "控件大小"},
         {"Layout:", "布局："},
         {"Turn the camera by swiping a free spot", "在空白处滑动转动镜头"},
+		{"1-Tap Auto-ADS Fire: holding Fire aims down sights automatically", "一键开镜射击：按住开火键自动开镜瞄准"},
         {"Floating move stick: appears under the finger on the left part of the screen", "浮动移动摇杆：出现在屏幕左侧手指下"},
         {"Floating stick zone (share of the screen width)", "浮动摇杆区域（占屏幕宽度比例）"},
         {"Show the gamepad (the menu button always shows)", "显示手柄（菜单按钮始终显示）"},
@@ -291,6 +292,15 @@ final class FrontMenu implements PauseMenu.Listener {
             CheckBox look = new CheckBox(act); look.setText(t("Камера свайпом по свободному месту экрана", "Turn the camera by swiping a free spot")); look.setChecked(cp.getBoolean("look_on", true));
             look.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("look_on", on).apply(); pad.reloadSettings(); }); box.addView(look);
         }
+		
+        if (pad instanceof DoomPadView) {
+         CheckBox adsFire = new CheckBox(act);
+         adsFire.setText(t("Авто-прицел при стрельбе: удержание огня автоматически включает прицел", "1-Tap Auto-ADS Fire: holding Fire aims down sights automatically"));
+         adsFire.setChecked(cp.getBoolean("auto_ads_fire", true));
+         adsFire.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("auto_ads_fire", on).apply(); pad.reloadSettings(); });
+         box.addView(adsFire);
+        }
+
         // [issue #40] the floating move stick and its zone, only for a port whose pad offers it (DOOM 2016)
         if (pad instanceof DoomPadView && ((DoomPadView) pad).floatingOffered()) {
             CheckBox fl = new CheckBox(act); fl.setText(t("Плавающий стик движения: появляется под пальцем в левой части экрана", "Floating move stick: appears under the finger on the left part of the screen"));
