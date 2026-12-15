@@ -1021,6 +1021,11 @@ JNIEXPORT jstring JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeLogPath(JNIEnv
 // [TL2] HLE-25 (DOOM Eternal ui2 8ccce66): nativeQuit waits for a save in progress (hle_hold.c dm_hold_quit: the game runs on muted until the
 // save is committed and quiet, at most DM_QUIT_SAVE_WAIT_MS = 6000, quiet spell DM_QUIT_SAVE_QUIET_MS = 750), then exits gracefully.
 void dm_hold_quit(void);
+extern int dm_touch_look_add(float dx_dp, float dy_dp, float k) __attribute__((weak));
+JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeLookDelta(JNIEnv *env, jclass cls, jfloat dx_dp, jfloat dy_dp, jfloat k) {
+    (void)env; (void)cls;
+    return (dm_touch_look_add && dm_touch_look_add(dx_dp, dy_dp, k)) ? JNI_TRUE : JNI_FALSE;
+}
 extern int dm_bl2_is_sniper_zoom(void) __attribute__((weak));
 JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeIsSniperZoom(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
