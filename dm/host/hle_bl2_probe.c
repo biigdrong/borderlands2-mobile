@@ -1668,23 +1668,17 @@ static void bl2_find_turn_offsets(void) {
     }
 }
 
-static volatile int g_is_sniper_zoom;
-
-__attribute__((visibility("default"))) int dm_bl2_is_sniper_zoom(void) {
-    return __atomic_load_n(&g_is_sniper_zoom, __ATOMIC_RELAXED);
-}
-
 static uint64_t g_last_rot_ns;
 
 static void bl2_apply_direct_touch_look(void) {
     if (!g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
-    // Lock touch sampling to 16.5 ms (exact 60 FPS frame interval) for silky-smooth glide
+    // 15.5 ms lock (~64 Hz) ensures every 60 FPS render frame gets an immediate sample without skipping
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    if (g_last_rot_ns && (now_ns - g_last_rot_ns) < 16500000ull) return;
+    if (g_last_rot_ns && (now_ns - g_last_rot_ns) < 15500000ull) return;
     g_last_rot_ns = now_ns;
 
     double raw_dx = 0.0, raw_dy = 0.0;
@@ -1692,14 +1686,30 @@ static void bl2_apply_direct_touch_look(void) {
     raw_dx = g_bl2_drain_x;
     raw_dy = g_bl2_drain_y;
 
-    // Smooth 60 Hz velocity filter (eliminates touch-packet stair-stepping)
-    g_smooth_dx = g_smooth_dx * 0.55 + raw_dx * 0.45;
-    g_smooth_dy = g_smooth_dy * 0.55 + raw_dy * 0.45;
+    // Snappy 85% immediate finger response + 15% micro-smoothing (eliminates camera trailing lag)
+    g_smooth_dx = g_smooth_dx * 0.15 + raw_dx * 0.85;
+    g_smooth_dy = g_smooth_dy * 0.15 + raw_dy * 0.85;
     if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
     if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
 
-    // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown!
-    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
+    // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown
+    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) {
+        // Still update sniper zoom state if ADS is held so release-to-fire triggers accurately
+        if (g_bl2_ads_held && g_pc_inst && g_cam_off > 0) {
+            uint64_t cam = rd64(g_pc_inst + g_cam_off);
+            if (cam >= 0x108c000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+                float zfov = 85.0f;
+                for (int off = 0x400; off <= 0x900; off += 4) {
+                    float f = *(volatile float *)(uintptr_t)(cam + off);
+                    if (f >= 5.0f && f < zfov) zfov = f;
+                }
+                __atomic_store_n(&g_is_sniper_zoom, (zfov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
+            }
+        } else {
+            __atomic_store_n(&g_is_sniper_zoom, 0, __ATOMIC_RELAXED);
+        }
+        return;
+    }
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
@@ -1724,22 +1734,16 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    // Read live zoomed FOV from WillowPlayerController & PlayerCamera->GetFOVAngle()
+    // Scan PlayerCamera's CameraCache (+0x400..+0x900) for the live zoomed sniper FOV
     float live_fov = 85.0f;
-    if (g_pc_fov_off > 0) {
-        float pf = *(volatile float *)(uintptr_t)(g_pc_inst + g_pc_fov_off);
-        if (pf >= 5.0f && pf < live_fov) live_fov = pf;
-    }
-    if (g_cam_off > 0 && g_fn_getfov && g_proc_event) {
+    if (g_cam_off > 0) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
-        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
-            uint64_t cam_cls = rd64(cam + 0x50);
-            if (cam_cls >= 0x1000000000ull && cam_cls < 0x1a00000000ull) {
-                uint8_t fpar[16] __attribute__((aligned(16))) = {0};
-                cheat_pe((void *)(uintptr_t)cam, (void *)(uintptr_t)g_fn_getfov, fpar);
-                float f = 0.0f;
-                memcpy(&f, fpar, 4);
-                if (f >= 5.0f && f < live_fov) live_fov = f;
+        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+            for (int off = 0x400; off <= 0x900; off += 4) {
+                float f = *(volatile float *)(uintptr_t)(cam + off);
+                if (f >= 5.0f && f < live_fov) {
+                    live_fov = f;
+                }
             }
         }
     }
