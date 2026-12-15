@@ -1637,7 +1637,7 @@ extern volatile double g_bl2_drain_x, g_bl2_drain_y;
 
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
-static int g_cam_off = -1;
+static int g_cam_off = -1, g_pc_fov_off = -1;
 static uint64_t g_fn_getfov;
 
 static void bl2_find_turn_offsets(void) {
@@ -1650,10 +1650,15 @@ static void bl2_find_turn_offsets(void) {
         }
         int esz = (int)rd32(o + 0x6c);
         int off = (int)rd32(o + 0x7c);
-        if (g_cam_off < 0 && esz == 8 && off >= 0x200 && off < 0x1000 && cheat_name_is(o, "PlayerCamera")) {
-            g_cam_off = off;
-            cheat_log("[bl2-rot] LOCKED PlayerCamera @+0x%x", g_cam_off);
-        }
+             if (g_cam_off < 0 && esz == 8 && off >= 0x200 && off < 0x1000 && cheat_name_is(o, "PlayerCamera")) {
+         g_cam_off = off;
+         cheat_log("[bl2-rot] LOCKED PlayerCamera @+0x%x", g_cam_off);
+     } else if (g_pc_fov_off < 0 && esz == 4 && off >= 0x200 && off < 0x800 &&
+                (cheat_name_is(o, "DesiredFOV") || cheat_name_is(o, "FOVAngle"))) {
+         g_pc_fov_off = off;
+         cheat_log("[bl2-rot] LOCKED PC.FOV @+0x%x", g_pc_fov_off);
+     }
+
     }
     uint64_t cam_cls = cheat_class_with_member("Camera", "GetFOVAngle");
     if (!cam_cls) cam_cls = cheat_class_with_member("PlayerCamera", "GetFOVAngle");
@@ -1674,6 +1679,27 @@ static uint64_t g_last_rot_ns;
 static void bl2_apply_direct_touch_look(void) {
     if (!g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
+
+    // Lock touch sampling to ~14 ms (once per 60 FPS frame) so pe_hook bursts never chop motion
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    if (g_last_rot_ns && (now_ns - g_last_rot_ns) < 14000000ull) return;
+    g_last_rot_ns = now_ns;
+
+    double raw_dx = 0.0, raw_dy = 0.0;
+    dm_touch_look_add(0.0f, 0.0f, -12345.0f);
+    raw_dx = g_bl2_drain_x;
+    raw_dy = g_bl2_drain_y;
+
+    // Critically damped 60 Hz frame smoothing (zero mid-frame decay)
+    g_smooth_dx = g_smooth_dx * 0.38 + raw_dx * 0.62;
+    g_smooth_dy = g_smooth_dy * 0.38 + raw_dy * 0.62;
+    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
+    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
+
+    // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown!
+    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
@@ -1698,24 +1724,13 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-        double raw_dx = 0.0, raw_dy = 0.0;
-    dm_touch_look_add(0.0f, 0.0f, -12345.0f);
-    raw_dx = g_bl2_drain_x;
-    raw_dy = g_bl2_drain_y;
-
-
-    // Smooth active touch deltas across rendered frames
-    g_smooth_dx = g_smooth_dx * 0.42 + raw_dx * 0.58;
-    g_smooth_dy = g_smooth_dy * 0.42 + raw_dy * 0.58;
-    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
-    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
-
-    // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown!
-    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
-
-    // Query live zoomed FOV safely only while actively swiping
+    // Read live zoomed FOV from WillowPlayerController (DesiredFOV/FOVAngle) & PlayerCamera->GetFOVAngle()
     float live_fov = 85.0f;
-    if (g_pc_inst && g_cam_off > 0 && g_fn_getfov && g_proc_event) {
+    if (g_pc_fov_off > 0) {
+        float pf = *(volatile float *)(uintptr_t)(g_pc_inst + g_pc_fov_off);
+        if (pf >= 5.0f && pf < live_fov) live_fov = pf;
+    }
+    if (g_cam_off > 0 && g_fn_getfov && g_proc_event) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
         if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
             uint64_t cam_cls = rd64(cam + 0x50);
@@ -1724,7 +1739,7 @@ static void bl2_apply_direct_touch_look(void) {
                 cheat_pe((void *)(uintptr_t)cam, (void *)(uintptr_t)g_fn_getfov, fpar);
                 float f = 0.0f;
                 memcpy(&f, fpar, 4);
-                if (f >= 5.0f && f < 140.0f) live_fov = f;
+                if (f >= 5.0f && f < live_fov) live_fov = f;
             }
         }
     }
@@ -1755,7 +1770,7 @@ static void bl2_apply_direct_touch_look(void) {
     }
 
     double ratio = (double)live_fov / 85.0;
-    double fov_mult = (live_fov < 65.0f) ? (ratio * ratio * 1.15) : ratio;
+    double fov_mult = (live_fov < 50.0f) ? (ratio * ratio * 0.75) : ratio;
 
     g_rem_p -= g_smooth_dy * urot_scale * fov_mult;
     g_rem_y += g_smooth_dx * urot_scale * fov_mult;
