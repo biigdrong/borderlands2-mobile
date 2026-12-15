@@ -305,6 +305,13 @@ final class FrontMenu implements PauseMenu.Listener {
       sprintLock.setChecked(cp.getBoolean("auto_sprint_lock", true));
       sprintLock.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("auto_sprint_lock", on).apply(); pad.reloadSettings(); });
       box.addView(sprintLock);
+      
+      CheckBox hideStick = new CheckBox(act);
+      hideStick.setText(t("Скрывать левый стик в покое (появляется при касании)", "Hide Idle Left Stick: only show left stick & sprint button when touching/swiping"));
+      hideStick.setChecked(cp.getBoolean("hide_left_stick", false));
+      hideStick.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("hide_left_stick", on).apply(); pad.reloadSettings(); });
+      box.addView(hideStick);
+
      }
 
         // [issue #40] the floating move stick and its zone, only for a port whose pad offers it (DOOM 2016)

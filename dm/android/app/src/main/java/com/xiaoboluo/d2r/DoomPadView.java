@@ -121,6 +121,7 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     private boolean sniperWasZoomed;
     private boolean autoSprintLock = true, sprintLocked = false, sprintHover = false;
     private long sprintPulseUntil = 0;
+    private boolean hideLeftStick = false;
     // "split" (doom_controls, the editor's Grouped / Separate button; GitHub issue #9): every button is placed on its own: the A/B/X/Y
     // diamond is no group and the d-pad becomes four buttons. Off (default) = as before: the diamond and the d-pad move as one.
     private boolean split;
@@ -305,7 +306,7 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
         gearMode = p.getInt("gear_mode", GEAR_NORMAL) == GEAR_NORMAL ? GEAR_NORMAL : GEAR_FADED; gearAlpha = Math.max(1, Math.min(100, p.getInt("gear_alpha", GEAR_ALPHA_DEFAULT)));
         opacity = Math.max(5, Math.min(100, p.getInt("opacity", OPACITY_DEFAULT))) / 100f; sizeK = Math.max(60, Math.min(160, p.getInt("size", SIZE_DEFAULT))) / 100f;
         shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); autoAdsFire = p.getBoolean("auto_ads_fire", true); autoSprintLock = p.getBoolean("auto_sprint_lock", true);
-        if (!autoSprintLock) sprintLocked = false; tick = p.getBoolean("tick", false);
+        if (!autoSprintLock) sprintLocked = false; hideLeftStick = p.getBoolean("hide_left_stick", false); tick = p.getBoolean("tick", false);
         autoHide = p.getBoolean("pad_autohide", false); autoHideSec = Math.max(2, Math.min(30, p.getInt("pad_autohide_s", 5)));
         if (!autoHide) autoHidden = false;
 
@@ -641,7 +642,7 @@ if (autoAdsFire) {
             else if (c != null && c.kind == K_CHEAT && c.pointer < 0) { c.pointer = id; }   // [BL2] AI 按钮：按下高亮，抬起时发命令
             else if (c != null && c.kind == K_BUTTON && c.pointer < 0) { c.pointer = id; if (c.look && fireLook.pointer < 0) lookStart(fireLook, id, x, y);
                 if (wheelKey != 0 && c.key == wheelKey && wheelLook.pointer < 0) lookStart(wheelLook, id, x, y); }
-            else if (c == null && floatOn && (ms = moveCtl()) != null && ms.pointer < 0 && visible(ms) && inFloatZone(ms, x, y)) grabFloat(ms, id, x, y);   // [issue #40]
+            else if (c == null && (floatOn || hideLeftStick) && (ms = moveCtl()) != null && ms.pointer < 0 && visible(ms) && inFloatZone(ms, x, y)) grabFloat(ms, id, x, y);   // [issue #40]
             else if (lookOn && look.pointer < 0) lookStart(look, id, x, y);   // any other free spot turns the view
             break;
         }
@@ -841,7 +842,7 @@ if (autoAdsFire) {
         if (builtFor != wantLayout()) { post(() -> { synchronized (lock) { ensureBuilt(); } redraw(); }); return PadSurface.NOT_READY; }   // the controls are built on the UI thread
         long s = 17;
         s = s * 31 + w; s = s * 31 + ht; s = s * 31 + builtFor; s = s * 31 + ctls.size();
-        s = s * 31 + ((edit ? 1 : 0) | (controllerMode ? 2 : 0) | (shown ? 4 : 0) | (showFps ? 8 : 0) | (split ? 16 : 0) | gearMode << 5 | (autoHidden ? 128 : 0) | (sprintLocked ? 512 : 0) | (sprintHover ? 1024 : 0));
+        s = s * 31 + ((edit ? 1 : 0) | (controllerMode ? 2 : 0) | (shown ? 4 : 0) | (showFps ? 8 : 0) | (split ? 16 : 0) | gearMode << 5 | (autoHidden ? 128 : 0) | (sprintLocked ? 512 : 0) | (sprintHover ? 1024 : 0) | (hideLeftStick ? 2048 : 0));
         s = s * 31 + Float.floatToIntBits(opacity); s = s * 31 + Float.floatToIntBits(sizeK); s = s * 31 + gearAlpha;
         s = s * 31 + skinPack.hashCode(); s = s * 31 + preset.hashCode();
         s = s * 31 + (edSel == null ? -1 : ctls.indexOf(edSel)); s = s * 31 + edBtnDown;
@@ -859,7 +860,11 @@ if (autoAdsFire) {
     if (!edit) drawFps(c);
     skin.select(skinPack, PadSkin.layoutFor(getWidth(), getHeight()));
     if (edit) c.drawColor(0x55000000);
-    for (Ctl k : ctls) if (k.kind != K_MENU && (edit || visible(k))) drawCtl(c, k);
+    for (Ctl k : ctls) {
+    if (k.kind == K_MENU || (!edit && !visible(k))) continue;
+    if (!edit && hideLeftStick && k.kind == K_STICK && !k.right && k.pointer < 0 && !sprintLocked) continue;
+    drawCtl(c, k);
+}
 
     Ctl ms = moveCtl();
     if (!edit && ms != null && visible(ms) && (ms.pointer >= 0 || sprintLocked)) {
