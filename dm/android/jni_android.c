@@ -21,7 +21,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <jni.h>
-#include <dlfcn.h>
 #include "vulkan_present.h"
 #include "touch_android.h"
 #include "lifecycle_dispatch.h"
@@ -1022,6 +1021,11 @@ JNIEXPORT jstring JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeLogPath(JNIEnv
 // [TL2] HLE-25 (DOOM Eternal ui2 8ccce66): nativeQuit waits for a save in progress (hle_hold.c dm_hold_quit: the game runs on muted until the
 // save is committed and quiet, at most DM_QUIT_SAVE_WAIT_MS = 6000, quiet spell DM_QUIT_SAVE_QUIET_MS = 750), then exits gracefully.
 void dm_hold_quit(void);
+extern int dm_bl2_is_sniper_zoom(void) __attribute__((weak));
+JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeIsSniperZoom(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return (dm_bl2_is_sniper_zoom && dm_bl2_is_sniper_zoom()) ? JNI_TRUE : JNI_FALSE;
+}
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeQuit(JNIEnv *env, jclass cls) { (void)env; (void)cls; LOG("[java] the app ends (pause menu)"); dm_hold_quit(); }
 // [cpu-place] Gear "CPU cores" (0 auto, 1 big cores, 2 all cores), live; the next start reads DM_CPU_CORES (DmActivity.applyDoomSettings).
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeCpuCores(JNIEnv *env, jclass cls, jint mode) { (void)env; (void)cls; dm_cpu_place_set_mode(mode); }
@@ -1079,14 +1083,3 @@ JNIEXPORT jfloatArray JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeDos2HudRec
 #endif
 }
 JNIEXPORT void JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeSetOpmode(JNIEnv *env, jclass cls, jint m) { (void)env; (void)cls; dm_set_opmode(m ? 1 : 0); }
-
-JNIEXPORT jboolean JNICALL Java_com_xiaoboluo_d2r_DmActivity_nativeLookDelta(JNIEnv *env, jclass cls, jfloat dx_dp, jfloat dy_dp, jfloat tilt_sec_per_dp) {
-    (void)env; (void)cls;
-    static int (*fn)(float, float, float);
-    static int looked_up;
-    if (!looked_up) {
-        looked_up = 1;
-        fn = (int (*)(float, float, float))dlsym(RTLD_DEFAULT, "dm_touch_look_add");
-    }
-    return (fn && fn(dx_dp, dy_dp, tilt_sec_per_dp)) ? JNI_TRUE : JNI_FALSE;
-}
