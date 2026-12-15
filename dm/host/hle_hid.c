@@ -1069,7 +1069,7 @@ __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float 
     return 1;
 }
 
-void dm_touch_look_drain(double *out_dx, double *out_dy) {
+__attribute__((visibility("default"))) void dm_touch_look_drain(double *out_dx, double *out_dy) {
     pthread_mutex_lock(&g_bl2_tl_mu);
     *out_dx = g_bl2_tl.px;
     *out_dy = g_bl2_tl.py;

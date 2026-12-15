@@ -1632,7 +1632,7 @@ static int g_yaw_offs[8], g_num_yaw;
 static int g_mirrors_done;
 static uint64_t g_pc_cls, g_pc_inst;
 
-extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
+extern void dm_touch_look_drain(double *out_dx, double *out_dy);
 
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
