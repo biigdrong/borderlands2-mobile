@@ -1662,12 +1662,32 @@ static void bl2_find_turn_offsets(void) {
     }
 }
 
+static volatile int g_is_sniper_zoom;
+
+__attribute__((visibility("default"))) int dm_bl2_is_sniper_zoom(void) {
+    return __atomic_load_n(&g_is_sniper_zoom, __ATOMIC_RELAXED);
+}
+
 static void bl2_apply_direct_touch_look(void) {
     if (!dm_touch_look_drain || !g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
-    double raw_dx = 0.0, raw_dy = 0.0;
+        double raw_dx = 0.0, raw_dy = 0.0;
     dm_touch_look_drain(&raw_dx, &raw_dy);
+
+    // Always query live zoomed FOV so holding Fire without swiping still detects sniper scopes
+    float live_fov = 85.0f;
+    if (g_pc_inst && g_cam_off > 0 && g_fn_getfov && g_proc_event) {
+        uint64_t cam = rd64(g_pc_inst + g_cam_off);
+        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
+            uint8_t fpar[16] __attribute__((aligned(16))) = {0};
+            cheat_pe((void *)(uintptr_t)cam, (void *)(uintptr_t)g_fn_getfov, fpar);
+            float f = 0.0f;
+            memcpy(&f, fpar, 4);
+            if (f >= 5.0f && f < 140.0f) live_fov = f;
+        }
+    }
+    __atomic_store_n(&g_is_sniper_zoom, (live_fov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
 
     // Frame-locked exponential smoothing (runs once per presented frame in dm_bl2_cheat_tick!)
     g_smooth_dx = g_smooth_dx * 0.42 + raw_dx * 0.58;
@@ -1723,8 +1743,7 @@ static void bl2_apply_direct_touch_look(void) {
         urot_scale = (v > 0.0) ? v : 55000.0;
     }
 
-    // Query live zoomed FOV directly from PlayerCamera->GetFOVAngle()
-    float live_fov = 85.0f;
+        // Query live zoomed FOV directly from PlayerCamera->GetFOVAngle()
     if (g_cam_off > 0 && g_fn_getfov && g_proc_event) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
         if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
