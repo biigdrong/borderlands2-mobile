@@ -207,6 +207,18 @@ add_subdirectory(${DM_PATH_ROOT}/third_party/libadrenotools ${CMAKE_CURRENT_BINA
 set(BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS_SAVED})
 target_compile_definitions(dmcore PRIVATE DM_ADRENOTOOLS=1)
 target_link_libraries(dmcore PUBLIC dm_vulkan_engine adrenotools aaudio android log m dl)
+# [BL2] Direct ZeroFG temporal frame interpolation library (ZeroFGLabs/ZeroFG)
+include(FetchContent)
+FetchContent_Declare(
+  zerofg
+  GIT_REPOSITORY https://github.com/ZeroFGLabs/ZeroFG
+  GIT_TAG main
+)
+set(ZEROFG_PREBUILT_SHADERS ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zerofg)
+
+target_compile_definitions(dmcore PRIVATE DM_ZEROFG=1)
+target_link_libraries(dmcore PUBLIC zerofg::zerofg)
 
 # 命令行宿主：main.c 原样 | Command-line host: main.c as is
 add_executable(dmhost ${HOST}/main.c)

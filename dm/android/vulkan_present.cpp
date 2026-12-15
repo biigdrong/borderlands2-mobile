@@ -9,6 +9,9 @@
 extern "C" void dm_aperf_present(ANativeWindow*,float);
 #endif
 #include "../gfx/vulkan/nvn_vk.h"
+#ifdef DM_ZEROFG
+#include <zerofg/zerofg.h>
+#endif
 #include "../gfx/xtrace.h"
 #include "../host/cpu_topo.h"   // [cpu-place] the translator's pin comes from the placement plan unless a marker sets it
 #include <android/log.h>
@@ -400,6 +403,9 @@ void cleanup_initialization(){
     overlap_fence=VK_NULL_HANDLE;overlap_acquired=VK_NULL_HANDLE;overlap_pool=VK_NULL_HANDLE;overlap_command=VK_NULL_HANDLE;overlap=false;in_flight[0]=in_flight[1]=false;flight=0;
     destroy_swap();if(device)for(auto &s:nrp::ring)if(s){vkDestroySemaphore(device,s,nullptr);s=VK_NULL_HANDLE;}   // [DOS2] NR-11
     if(device)nrr::destroy_all();   // [DOS2] NR-20 (nothing made unless DM_NR_ROTATE was set)
+    #ifdef DM_ZEROFG
+    if (device) zfg::destroy_all();
+#endif
     if(device)vkDestroyDevice(device,nullptr);device=VK_NULL_HANDLE;queue=VK_NULL_HANDLE;
     if(instance)vkDestroyInstance(instance,nullptr);instance=VK_NULL_HANDLE;physical=VK_NULL_HANDLE;
 }
@@ -716,6 +722,166 @@ void record(VkCommandBuffer cmd,unsigned f,bool fence_idle,VkImage source,VkForm
 }
 }
 #endif
+#ifdef DM_ZEROFG
+namespace zfg {
+int mode = -1; // 0 = off, 1 = 2x (30->60), 2 = 2x (60->120)
+std::unique_ptr<zerofg::Interpolator> interp;
+uint32_t w = 0, h = 0;
+VkFormat fmt = VK_FORMAT_UNDEFINED;
+uint64_t seq = 0;
+unsigned ctx_idx = 0;
+
+struct Slot {
+    VkImage img = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    uint64_t seq = 0;
+};
+Slot hist[2]{};   // ring of previous & current real frames (SAMPLED | TRANSFER_DST)
+Slot out_slot{};  // synthesized midpoint frame (STORAGE | TRANSFER_SRC | TRANSFER_DST)
+unsigned hist_idx = 0;
+bool have_prev = false;
+
+bool enabled() {
+    if (mode < 0) {
+        const char *e = getenv("DM_ZEROFG");
+        mode = (e && *e) ? std::max(0, std::min(2, atoi(e))) : 0;
+        if (mode > 0) __android_log_print(ANDROID_LOG_INFO, "dm-vulkan", "[zerofg] enabled mode=%d (2x temporal interpolation)", mode);
+    }
+    return mode > 0;
+}
+
+uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(physical, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+        if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) return i;
+    return UINT32_MAX;
+}
+
+void destroy_slot(Slot &s) {
+    if (s.view) vkDestroyImageView(device, s.view, nullptr);
+    if (s.img) vkDestroyImage(device, s.img, nullptr);
+    if (s.mem) vkFreeMemory(device, s.mem, nullptr);
+    s = Slot{};
+}
+
+void destroy_all() {
+    interp.reset();
+    destroy_slot(hist[0]);
+    destroy_slot(hist[1]);
+    destroy_slot(out_slot);
+    w = h = 0; fmt = VK_FORMAT_UNDEFINED; seq = 0; have_prev = false;
+}
+
+bool make_slot(Slot &s, uint32_t width, uint32_t height, VkFormat f, VkImageUsageFlags usage) {
+    VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ic.imageType = VK_IMAGE_TYPE_2D; ic.format = f; ic.extent = {width, height, 1};
+    ic.mipLevels = 1; ic.arrayLayers = 1; ic.samples = VK_SAMPLE_COUNT_1_BIT;
+    ic.tiling = VK_IMAGE_TILING_OPTIMAL; ic.usage = usage;
+    if (vkCreateImage(device, &ic, nullptr, &s.img)) return false;
+    VkMemoryRequirements mr; vkGetImageMemoryRequirements(device, s.img, &mr);
+    uint32_t mt = mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mt == UINT32_MAX) return false;
+    VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ma.allocationSize = mr.size; ma.memoryTypeIndex = mt;
+    if (vkAllocateMemory(device, &ma, nullptr, &s.mem) || vkBindImageMemory(device, s.img, s.mem, 0)) return false;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = s.img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = f;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    return vkCreateImageView(device, &vi, nullptr, &s.view) == VK_SUCCESS;
+}
+
+bool ensure(uint32_t width, uint32_t height, VkFormat f) {
+    if (!enabled()) return false;
+    if (interp && w == width && h == height && fmt == f) return true;
+    destroy_all();
+    zerofg::CreateInfo ci{};
+    ci.vulkan.instance = instance;
+    ci.vulkan.physical_device = physical;
+    ci.vulkan.device = device;
+    ci.vulkan.get_instance_proc_addr = vkGetInstanceProcAddr;
+    ci.mode = zerofg::Mode::kReallyZero;
+    ci.backend = zerofg::Backend::kAuto;
+    ci.frame_context_count = 3;
+    zerofg::Status st = zerofg::Status::kSuccess;
+    interp = zerofg::Interpolator::Create(ci, &st);
+    if (!interp || st != zerofg::Status::kSuccess) {
+        __android_log_print(ANDROID_LOG_WARN, "dm-vulkan", "[zerofg] Create failed (%d): falling back to native", int(st));
+        mode = 0; return false;
+    }
+    st = interp->Resize(width, height, f, f);
+    if (st != zerofg::Status::kSuccess) {
+        __android_log_print(ANDROID_LOG_WARN, "dm-vulkan", "[zerofg] Resize %ux%u failed (%d): falling back to native", width, height, int(st));
+        destroy_all(); mode = 0; return false;
+    }
+    const VkImageUsageFlags h_use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const VkImageUsageFlags o_use = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (!make_slot(hist[0], width, height, f, h_use) || !make_slot(hist[1], width, height, f, h_use) || !make_slot(out_slot, width, height, f, o_use)) {
+        __android_log_print(ANDROID_LOG_WARN, "dm-vulkan", "[zerofg] image allocation failed: falling back to native");
+        destroy_all(); mode = 0; return false;
+    }
+    w = width; h = height; fmt = f;
+    __android_log_print(ANDROID_LOG_INFO, "dm-vulkan", "[zerofg] ready %ux%u fmt=%d", w, h, int(fmt));
+    return true;
+}
+
+// Copies `src` (in TRANSFER_SRC_OPTIMAL) into `cur_slot`, runs ZeroFG midpoint (0.5f) into `out_slot`
+// (leaving `out_slot` in TRANSFER_SRC_OPTIMAL), and returns true when a synthesized frame is ready to present first.
+bool generate_midpoint(VkCommandBuffer cmd, VkImage src, VkFormat f, uint32_t width, uint32_t height) {
+    if (!ensure(width, height, f)) return false;
+    Slot &cur = hist[hist_idx];
+    Slot &prev = hist[hist_idx ^ 1];
+    hist_idx ^= 1;
+    cur.seq = ++seq;
+
+    // Transition cur -> TRANSFER_DST and copy current frame into history ring
+    VkImageMemoryBarrier b[2]{};
+    for (auto &x : b) { x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER; x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; x.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; }
+    b[0].image = cur.img; b[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b[0].srcAccessMask = 0; b[0].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, b);
+
+    VkImageCopy cp{};
+    cp.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    cp.dstSubresource = cp.srcSubresource;
+    cp.extent = {width, height, 1};
+    vkCmdCopyImage(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cur.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+
+    // Transition cur -> SHADER_READ_ONLY_OPTIMAL for ZeroFG sampling
+    b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    b[0].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b[0].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, b);
+
+    if (!have_prev) { have_prev = true; return false; }
+
+    // Prepare output slot -> GENERAL for ZeroFG compute write
+    b[1].image = out_slot.img; b[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b[1].srcAccessMask = 0; b[1].dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, b + 1);
+
+    zerofg::Image z_prev{}, z_cur{}, z_out{};
+    z_prev.image = prev.img; z_prev.view = prev.view; z_prev.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    z_prev.format = f; z_prev.width = width; z_prev.height = height; z_prev.usage = VK_IMAGE_USAGE_SAMPLED_BIT; z_prev.sequence = prev.seq;
+
+    z_cur.image = cur.img; z_cur.view = cur.view; z_cur.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    z_cur.format = f; z_cur.width = width; z_cur.height = height; z_cur.usage = VK_IMAGE_USAGE_SAMPLED_BIT; z_cur.sequence = cur.seq;
+
+    z_out.image = out_slot.img; z_out.view = out_slot.view; z_out.layout = VK_IMAGE_LAYOUT_GENERAL;
+    z_out.format = f; z_out.width = width; z_out.height = height; z_out.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    zerofg::Status st = interp->Interpolate(cmd, ctx_idx++ % 3, z_prev, z_cur, 0.5f, z_out);
+    if (st != zerofg::Status::kSuccess) return false;
+
+    // Transition out_slot -> TRANSFER_SRC_OPTIMAL so the presenter can blit it to the swapchain
+    b[1].oldLayout = VK_IMAGE_LAYOUT_GENERAL; b[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b[1].srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT; b[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, b + 1);
+    return true;
+}
+} // namespace zfg
+#endif
+
 int present_body(VkImage source,VkFormat source_format,uint32_t width,uint32_t height,const int32_t crop[4],int pre_index=-1,uint64_t pre_gen=0);
 int present(void*,void*,VkImage source,VkFormat source_format,uint32_t width,uint32_t height,const int32_t crop[4],int32_t){
     std::lock_guard<std::mutex> render_lock(render_mutex);
@@ -834,44 +1000,83 @@ int present_body(VkImage source,VkFormat source_format,uint32_t width,uint32_t h
         if(easu::record(cmd,f,source,source_format,width,height,dw,dh)){ bsx=0; bsy=0; bsw=int(dw); bsh=int(dh); fsr=true; }
     }
     sharpened=rcas::record(cmd,f,fsr?easu::image:source,fsr?VK_FORMAT_R8G8B8A8_UNORM:source_format,fsr?dw:w,fsr?dh:h);
-    VkImageBlit src=blit;   // FSR: 1:1 from the upscaled image; otherwise the source rect as before
-    if(fsr){src.srcOffsets[0]={bsx,bsy,0};src.srcOffsets[1]={bsx+bsw,bsy+bsh,1};}
-    vkCmdBlitImage(cmd,sharpened?rcas::image:(fsr?easu::image:source),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,images[index],VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&src,filter);
-    // 同队列后续写入必须等源图读取完成；即使下一次图像布局未改变也建立 WAR 执行依赖。
-    // Order subsequent same-queue writes after the source read, including reuse without a layout change.
-    VkMemoryBarrier source_read{VK_STRUCTURE_TYPE_MEMORY_BARRIER};source_read.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;source_read.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&source_read,0,nullptr,0,nullptr);
-    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barrier.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=0;vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+        VkImage real_src = sharpened ? rcas::image : (fsr ? easu::image : source);
+    VkFormat real_fmt = (sharpened || fsr) ? VK_FORMAT_R8G8B8A8_UNORM : source_format;
+    uint32_t real_w = fsr ? uint32_t(dw) : width;
+    uint32_t real_h = fsr ? uint32_t(dh) : height;
+    VkImageBlit src = blit;
+    if (fsr) { src.srcOffsets[0] = {bsx, bsy, 0}; src.srcOffsets[1] = {bsx + bsw, bsy + bsh, 1}; }
+
+#ifdef DM_ZEROFG
+    if (zfg::enabled() && x == 0 && y == 0 && w == int(width) && h == int(height) &&
+        zfg::generate_midpoint(cmd, real_src, real_fmt, real_w, real_h)) {
+        // 1. Blit & present the synthesized midpoint frame (phase = 0.5) first
+        vkCmdBlitImage(cmd, zfg::out_slot.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &src, filter);
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = 0;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        if ((r = vkEndCommandBuffer(cmd))) return r;
+
+        VkPipelineStageFlags zstage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        VkSubmitInfo zsub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        zsub.waitSemaphoreCount = waited ? 0 : 1; zsub.pWaitSemaphores = &acq; zsub.pWaitDstStageMask = &zstage;
+        zsub.commandBufferCount = 1; zsub.pCommandBuffers = &cmd;
+        zsub.signalSemaphoreCount = 1; zsub.pSignalSemaphores = &finished[index];
+        if ((r = vkQueueSubmit(queue, 1, &zsub, done))) return r;
+        VkPresentInfoKHR zpi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        zpi.waitSemaphoreCount = 1; zpi.pWaitSemaphores = &finished[index];
+        zpi.swapchainCount = 1; zpi.pSwapchains = &swapchain; zpi.pImageIndices = &index;
+        vkQueuePresentKHR(queue, &zpi);
+        if ((r = vkWaitForFences(device, 1, &done, VK_TRUE, 10000000000ull))) return r;
+        if ((r = vkResetFences(device, 1, &done))) return r;
+
+        // 2. Acquire next swapchain image & begin fresh command buffer for the real frame
+        waited = false;
+        r = vkAcquireNextImageKHR(device, swapchain, 50000000ull, acq, VK_NULL_HANDLE, &index);
+        if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { swap_dirty = true; continue; }
+        if ((r = vkResetCommandPool(device, pool, 0))) return r;
+        if ((r = vkBeginCommandBuffer(cmd, &bi))) return r;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcAccessMask = 0; barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        if (dx || dy || dw != int(extent.width) || dh != int(extent.height)) {
+            VkClearColorValue black{}; vkCmdClearColorImage(cmd, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &barrier.subresourceRange);
+            barrier.oldLayout = barrier.newLayout; barrier.srcAccessMask = barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+    }
+#endif
+
+    vkCmdBlitImage(cmd, real_src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &src, filter);
+    VkMemoryBarrier source_read{VK_STRUCTURE_TYPE_MEMORY_BARRIER}; source_read.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT; source_read.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &source_read, 0, nullptr, 0, nullptr);
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR; barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = 0;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
     }
     if(stamp){vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,present_queries,f*2+1);present_stamped[f]=true;}
-    if(nrr::mode==NRR_MODE_CHECK)nrr::probe_record(cmd,f,source,source_format,width,height,bx,y,bw,h,nrr_rect{dx,dy,dw,dh},extent.width,extent.height,filter==VK_FILTER_LINEAR,swap_format,!turned && sharpened?rcas::image:VK_NULL_HANDLE,rcas::sharpness);   // [DOS2] NR-20 =2: after the timing stamp (RCAS: against its own image)
+    if(nrr::mode==NRR_MODE_CHECK)nrr::probe_record(cmd,f,source,source_format,width,height,bx,y,bw,h,nrr_rect{dx,dy,dw,dh},extent.width,extent.height,filter==VK_FILTER_LINEAR,swap_format,!turned && sharpened?rcas::image:VK_NULL_HANDLE,rcas::sharpness);
     if((r=vkEndCommandBuffer(cmd)))return r;VkPipelineStageFlags stage=turned?VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT:VK_PIPELINE_STAGE_TRANSFER_BIT;VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.waitSemaphoreCount=waited?0:1;submit.pWaitSemaphores=&acq;submit.pWaitDstStageMask=&stage;submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;submit.signalSemaphoreCount=1;submit.pSignalSemaphores=&finished[index];
     if((r=vkQueueSubmit(queue,1,&submit,done)))return r;in_flight[f]=true;VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&finished[index];pi.swapchainCount=1;pi.pSwapchains=&swapchain;pi.pImageIndices=&index;
 #ifdef __OHOS__
-    // 期望上屏时刻（鸿蒙 SET_DESIRED_PRESENT_TIMESTAMP）：上屏节奏 = 上次期望时刻 + 一个出图档周期；早到的帧由合成器按时放出，翻译线程不等；
-    // 落后时从当前时刻重新起拍。翻译完成时刻的抖动（±5 ms）不再让一帧在屏上停 3 或 5 个刷新。DM_PRESENT_TS=0 关。
-    // Desired display time (HarmonyOS SET_DESIRED_PRESENT_TIMESTAMP): cadence = previous desired time + one present-tier period; an early frame is released on time by the compositor
-    // without the translation thread waiting; when late, restart the cadence from now. Jitter in translation completion (±5 ms) no longer leaves a frame on screen for 3 or 5 refreshes.
     {static int on=-1;if(on<0){const char *e=getenv("DM_PRESENT_TS");on=!(e&&*e=='0');}static int64_t tgt;double per=dm_present_period();
      if(on&&per>0&&active){timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);int64_t now=int64_t(ts.tv_sec)*1000000000+ts.tv_nsec,p=int64_t(per*1e9),next=tgt?tgt+p:now;
       if(tgt&&now>tgt+p+2000000)dm_present_late.fetch_add(1,std::memory_order_relaxed);if(next<now)next=now;if(next>now+2*p)next=now+p;tgt=next;OH_NativeWindow_NativeWindowHandleOpt(active,SET_DESIRED_PRESENT_TIMESTAMP,next);}}
 #endif
 #ifdef DM_GAME_DOOM
-    dm_aperf_present(active,frame_rate_vote);   // ADPF work report + display rate vote (perf_android.c)
+    dm_aperf_present(active,frame_rate_vote);
 #endif
     XTRACE_BEGIN("dm-queue-present");VkResult pr=vkQueuePresentKHR(queue,&pi);XTRACE_END();
-    // 呈现失败时先排空，拆除路径要求队列空闲。
-    // Drain a failed present before teardown, which requires an idle queue.
     if(overlap){flight^=1;if(pr!=VK_SUCCESS && pr!=VK_SUBOPTIMAL_KHR && (r=vkQueueWaitIdle(queue)))return r;}
     else{if((r=vkWaitForFences(device,1,&done,VK_TRUE,10000000000ull)))return r;if((r=vkResetFences(device,1,&done)))return r;in_flight[0]=false;if((r=vkQueueWaitIdle(queue)))return r;
-        if(nrr::mode==NRR_MODE_CHECK)nrr::probe_collect(0);   // [DOS2] NR-20 =2
-#ifdef DM_TL2_MAIN   // [DOS2] Torchlight II main addresses: tl2 build only
+        if(nrr::mode==NRR_MODE_CHECK)nrr::probe_collect(0);
+#ifdef DM_TL2_MAIN
         icons::collect(0);
 #endif
     }
     if(pr==VK_ERROR_SURFACE_LOST_KHR){uint64_t bad=active_generation;destroy_swap();wait_window_change(bad);continue;}
     if(pr==VK_ERROR_OUT_OF_DATE_KHR){swap_dirty=true;wait_resize();continue;}
     if(pr!=VK_SUCCESS&&pr!=VK_SUBOPTIMAL_KHR)return pr;
+
     // 已成功呈现的帧不因尺寸瞬变报错；下帧再重建或等待可用尺寸。
     // Defer suboptimal recreation to the next frame, which can wait for a usable extent.
     if((rebuild||pr==VK_SUBOPTIMAL_KHR)&&surface_properties_changed())swap_dirty=true;
@@ -1057,6 +1262,10 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
     frame_rate_vote=120;
     {const char *e=getenv("DM_NR_PRESENT");nrp::mode=e && *e?nrp_clamp_mode(atol(e)):0;   // [DOS2] NR-11 (the engine reads the same switch)
      if(nrp::mode)__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[nr] DM_NR_PRESENT=%d: %s",nrp::mode,nrp::on()?"swapchain images are colour attachments; the engine may render the last passes into them":"count only (the presenter answers questions, changes nothing)");}
+    #ifdef DM_ZEROFG
+    if (zfg::enabled()) nrp::mode = 0;
+#endif
+
     dm_vk_format_list=0;dm_vk_custom_border=0;dm_vk_descriptor_indexing=0;dm_vk_cond_render=0;dm_vk_compr_ctl=0;dm_vk_ifp2=nullptr;   // [DOOM] 2.56: a repeated initialization (driver fallback) starts over
     {std::string dir=path;size_t cut=dir.find_last_of('/');if(FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-frame-rate").c_str(),"rb")){float v=0;frame_rate_vote=fscanf(m,"%f",&v)==1 && v>=0 && v<=240?v:0;fclose(m);}
 #ifdef DM_GAME_DOS2
@@ -1065,7 +1274,9 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
 #endif
     }
 
-    VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="dm-android";ai.apiVersion=VK_API_VERSION_1_1;
+    VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="dm-android";ai.apiVersion=VK_API_VERSION_1_1; #ifdef DM_ZEROFG
+    if (zfg::enabled()) ai.apiVersion = VK_API_VERSION_1_3;
+#endif
 #ifdef DM_GAME_ETERNAL
     ai.apiVersion=VK_API_VERSION_1_2;   // [ETERNAL] descriptor indexing as core 1.2 where the device lacks the EXT name (LDPlayer)
 #endif
@@ -1184,7 +1395,12 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
             if(hass && hs.imageCompressionControlSwapchain){dext.push_back(VK_EXT_IMAGE_COMPRESSION_CONTROL_SWAPCHAIN_EXTENSION_NAME);iccs.imageCompressionControlSwapchain=VK_TRUE;iccs.pNext=draw.pNext;draw.pNext=&iccs;dm_vk_compr_ctl|=2;}}
         __android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[nr] ubwc DM_NR_UBWC=%s: VK_EXT_image_compression_control listed=%d feature=%u, _swapchain listed=%d feature=%u -> %s",ue,int(has),unsigned(h.imageCompressionControl),int(hass),unsigned(hs.imageCompressionControlSwapchain),
             dm_vk_compr_ctl?(dm_vk_compr_ctl&2?"enabled (images + swapchain are asked)":"enabled (images are asked; swapchain not)"):"not available: the engine cannot ask this driver (counts stay empty)");}
-    float priority=1;VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qc.queueFamilyIndex=family;qc.queueCount=1;qc.pQueuePriorities=&priority;VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};dc.pNext=&draw;dc.pEnabledFeatures=&features.features;dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qc;dc.enabledExtensionCount=uint32_t(dext.size());dc.ppEnabledExtensionNames=dext.data();__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[init] vkCreateDevice: %u extensions (issue #3: init steps on disk)",unsigned(dext.size()));if((r=vkCreateDevice(physical,&dc,nullptr,&device)))return fail("vkCreateDevice",r);vkGetDeviceQueue(device,family,0,&queue);__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[init] device created; surface and swapchain next");
+        float priority=1;VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qc.queueFamilyIndex=family;qc.queueCount=1;qc.pQueuePriorities=&priority;
+#ifdef DM_ZEROFG
+    VkPhysicalDeviceSynchronization2Features sync2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+    if (zfg::enabled()) { sync2.synchronization2 = VK_TRUE; sync2.pNext = draw.pNext; draw.pNext = &sync2; }
+#endif
+    VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; dc.pNext=&draw;dc.pEnabledFeatures=&features.features;dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qc;dc.enabledExtensionCount=uint32_t(dext.size());dc.ppEnabledExtensionNames=dext.data();__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[init] vkCreateDevice: %u extensions (issue #3: init steps on disk)",unsigned(dext.size()));if((r=vkCreateDevice(physical,&dc,nullptr,&device)))return fail("vkCreateDevice",r);vkGetDeviceQueue(device,family,0,&queue);__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[init] device created; surface and swapchain next");
     for(;;){
         wait_window();
         if(!surface||window_changed()){
