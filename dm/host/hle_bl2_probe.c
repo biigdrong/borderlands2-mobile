@@ -1634,7 +1634,7 @@ static uint64_t g_pc_cls, g_pc_inst;
 
 extern int dm_touch_look_add(float dx_dp, float dy_dp, float k);
 extern volatile double g_bl2_drain_x, g_bl2_drain_y;
-
+extern volatile int g_bl2_ads_held;
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
 static int g_cam_off = -1, g_pc_fov_off = -1;
@@ -1680,11 +1680,11 @@ static void bl2_apply_direct_touch_look(void) {
     if (!g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
-    // Lock touch sampling to ~14 ms (once per 60 FPS frame) so pe_hook bursts never chop motion
+    // Lock touch sampling to 16.5 ms (exact 60 FPS frame interval) for silky-smooth glide
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-    if (g_last_rot_ns && (now_ns - g_last_rot_ns) < 14000000ull) return;
+    if (g_last_rot_ns && (now_ns - g_last_rot_ns) < 16500000ull) return;
     g_last_rot_ns = now_ns;
 
     double raw_dx = 0.0, raw_dy = 0.0;
@@ -1692,9 +1692,9 @@ static void bl2_apply_direct_touch_look(void) {
     raw_dx = g_bl2_drain_x;
     raw_dy = g_bl2_drain_y;
 
-    // Critically damped 60 Hz frame smoothing (zero mid-frame decay)
-    g_smooth_dx = g_smooth_dx * 0.38 + raw_dx * 0.62;
-    g_smooth_dy = g_smooth_dy * 0.38 + raw_dy * 0.62;
+    // Smooth 60 Hz velocity filter (eliminates touch-packet stair-stepping)
+    g_smooth_dx = g_smooth_dx * 0.55 + raw_dx * 0.45;
+    g_smooth_dy = g_smooth_dy * 0.55 + raw_dy * 0.45;
     if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
     if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
 
@@ -1724,7 +1724,7 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    // Read live zoomed FOV from WillowPlayerController (DesiredFOV/FOVAngle) & PlayerCamera->GetFOVAngle()
+    // Read live zoomed FOV from WillowPlayerController & PlayerCamera->GetFOVAngle()
     float live_fov = 85.0f;
     if (g_pc_fov_off > 0) {
         float pf = *(volatile float *)(uintptr_t)(g_pc_inst + g_pc_fov_off);
@@ -1769,8 +1769,13 @@ static void bl2_apply_direct_touch_look(void) {
         urot_scale = (v > 0.0) ? v : 55000.0;
     }
 
-    double ratio = (double)live_fov / 85.0;
-    double fov_mult = (live_fov < 50.0f) ? (ratio * ratio * 0.75) : ratio;
+    // COD Mobile sensitivity ratios: 1.0x Hip-Fire, 0.55x Rifle/SMG ADS, 0.22x Sniper Scope
+    double fov_mult = 1.0;
+    if (live_fov < 45.0f) {
+        fov_mult = 0.22; // COD Mobile Sniper Scope default
+    } else if (g_bl2_ads_held || live_fov < 70.0f) {
+        fov_mult = 0.55; // COD Mobile Standard ADS (Rifles / SMGs / Pistols)
+    }
 
     g_rem_p -= g_smooth_dy * urot_scale * fov_mult;
     g_rem_y += g_smooth_dx * urot_scale * fov_mult;
