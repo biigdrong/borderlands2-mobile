@@ -1632,29 +1632,7 @@ static int g_yaw_offs[8], g_num_yaw;
 static int g_mirrors_done;
 static uint64_t g_pc_cls, g_pc_inst;
 
-static pthread_mutex_t g_bl2_tl_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
-    double px, py;
-} g_bl2_tl;
-
-__attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
-    const char *e = getenv("DM_TOUCH_LOOK");
-    if (e && !strcmp(e, "stick")) return 0;
-    pthread_mutex_lock(&g_bl2_tl_mu);
-    g_bl2_tl.px += (double)dx_dp * k;
-    g_bl2_tl.py += (double)dy_dp * k;
-    pthread_mutex_unlock(&g_bl2_tl_mu);
-    return 1;
-}
-
-static void dm_touch_look_drain(double *out_dx, double *out_dy) {
-    pthread_mutex_lock(&g_bl2_tl_mu);
-    *out_dx = g_bl2_tl.px;
-    *out_dy = g_bl2_tl.py;
-    g_bl2_tl.px = 0.0;
-    g_bl2_tl.py = 0.0;
-    pthread_mutex_unlock(&g_bl2_tl_mu);
-}
+extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((weak));
 
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
@@ -1720,7 +1698,7 @@ static void bl2_apply_direct_touch_look(void) {
     if (!g_pc_inst) return;
 
     double raw_dx = 0.0, raw_dy = 0.0;
-    dm_touch_look_drain(&raw_dx, &raw_dy);
+    if (dm_touch_look_drain) dm_touch_look_drain(&raw_dx, &raw_dy);
 
     // Query live zoomed FOV from PlayerCamera->GetFOVAngle() on game thread
     float live_fov = 85.0f;
