@@ -1056,6 +1056,7 @@ HLE_FORCE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14
 static pthread_mutex_t g_bl2_tl_mu = PTHREAD_MUTEX_INITIALIZER;
 static double g_bl2_tl_px, g_bl2_tl_py;
 __attribute__((visibility("default"))) volatile double g_bl2_drain_x, g_bl2_drain_y;
+__attribute__((visibility("default"))) volatile int g_bl2_ads_held;
 
 __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float dy_dp, float k) {
     if (k == -12345.0f) {
@@ -1065,6 +1066,10 @@ __attribute__((visibility("default"))) int dm_touch_look_add(float dx_dp, float 
         g_bl2_tl_px = 0.0;
         g_bl2_tl_py = 0.0;
         pthread_mutex_unlock(&g_bl2_tl_mu);
+        return 1;
+    }
+    if (k == -12346.0f) {
+        g_bl2_ads_held = (dx_dp > 0.5f) ? 1 : 0;
         return 1;
     }
     const char *e = getenv("DM_TOUCH_LOOK");
