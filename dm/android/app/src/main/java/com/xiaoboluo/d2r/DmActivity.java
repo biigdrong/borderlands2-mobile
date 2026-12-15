@@ -701,7 +701,16 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             File ext = getExternalFilesDir(null), internal = new File(getFilesDir(), "dm");
             File runtime = new File(internal, "out/main.patched.bin").canRead() || ext == null ? internal : new File(ext, "dm");
             try { Os.setenv("DM_DERIVED", new File(runtime, "derived.tsv").getAbsolutePath(), true); } catch (ErrnoException e) { showStartError(getString(R.string.dmAndroidStorage)); return; }
-            if (DOOM) { applyPendingImport(); GearSettings.applyEnv(this); }   // [front] a requested save import first; then every gear section's environment (Tl2Gear)
+                     if (DOOM) {
+             applyPendingImport();
+             GearSettings.applyEnv(this);
+             int zfg = doomPrefs().getInt("zerofg_mode", 0);
+             try {
+                 Os.setenv("DM_ZEROFG", String.valueOf(zfg), true);
+                 if (zfg == 1) Os.setenv("DM_PRESENT_MAX_HZ", "30", true);
+             } catch (ErrnoException ignored) {}
+         }
+   // [front] a requested save import first; then every gear section's environment (Tl2Gear)
             if (DOS2) gpuSafeEnv();   // [DOS2] issue #3: safer GPU settings after the phone restarted during a run
             if (DOOM) try {   // [DOOM] the app version for boot.log's first lines (jni_android.c log_header)
                 android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
