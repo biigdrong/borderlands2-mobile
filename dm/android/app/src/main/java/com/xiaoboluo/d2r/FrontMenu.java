@@ -294,12 +294,25 @@ final class FrontMenu implements PauseMenu.Listener {
         }
 		
         if (pad instanceof DoomPadView) {
-         CheckBox adsFire = new CheckBox(act);
-         adsFire.setText(t("Авто-прицел при стрельбе: удержание огня автоматически включает прицел", "1-Tap Auto-ADS Fire: holding Fire aims down sights automatically"));
-         adsFire.setChecked(cp.getBoolean("auto_ads_fire", true));
-         adsFire.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("auto_ads_fire", on).apply(); pad.reloadSettings(); });
-         box.addView(adsFire);
-        }
+      CheckBox adsFire = new CheckBox(act);
+      adsFire.setText(t("Авто-прицел при стрельбе: удержание огня автоматически включает прицел", "1-Tap Auto-ADS Fire: holding Fire aims down sights automatically"));
+      adsFire.setChecked(cp.getBoolean("auto_ads_fire", true));
+      adsFire.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("auto_ads_fire", on).apply(); pad.reloadSettings(); });
+      box.addView(adsFire);
+
+      CheckBox sprintLock = new CheckBox(act);
+      sprintLock.setText(t("Авто-бег без рук: отпускание кнопки бега над стиком фиксирует бег", "Hands-Free Sprint Lock: lifting thumb on the pop-up Sprint button locks auto-run"));
+      sprintLock.setChecked(cp.getBoolean("auto_sprint_lock", true));
+      sprintLock.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("auto_sprint_lock", on).apply(); pad.reloadSettings(); });
+      box.addView(sprintLock);
+      
+      CheckBox hideStick = new CheckBox(act);
+      hideStick.setText(t("Скрывать левый стик в покое (появляется при касании)", "Hide Idle Left Stick: only show left stick & sprint button when touching/swiping"));
+      hideStick.setChecked(cp.getBoolean("hide_left_stick", false));
+      hideStick.setOnCheckedChangeListener((c, on) -> { cp.edit().putBoolean("hide_left_stick", on).apply(); pad.reloadSettings(); });
+      box.addView(hideStick);
+
+     }
 
         // [issue #40] the floating move stick and its zone, only for a port whose pad offers it (DOOM 2016)
         if (pad instanceof DoomPadView && ((DoomPadView) pad).floatingOffered()) {

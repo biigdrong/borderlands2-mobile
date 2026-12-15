@@ -119,6 +119,9 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     private float opacity = 1, sizeK = 1; private boolean shown = true, lookOn = true, autoAdsFire = true;
 	private long zrDownAt, sniperReleaseUntil;
     private boolean sniperWasZoomed;
+    private boolean autoSprintLock = true, sprintLocked = false, sprintHover = false;
+    private long sprintPulseUntil = 0;
+    private boolean hideLeftStick = false;
     // "split" (doom_controls, the editor's Grouped / Separate button; GitHub issue #9): every button is placed on its own: the A/B/X/Y
     // diamond is no group and the d-pad becomes four buttons. Off (default) = as before: the diamond and the d-pad move as one.
     private boolean split;
@@ -302,7 +305,8 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
         floatZone = Math.max(FLOAT_ZONE_MIN, Math.min(FLOAT_ZONE_MAX, p.getInt("float_zone", FLOAT_ZONE_DEFAULT))) / 100f;
         gearMode = p.getInt("gear_mode", GEAR_NORMAL) == GEAR_NORMAL ? GEAR_NORMAL : GEAR_FADED; gearAlpha = Math.max(1, Math.min(100, p.getInt("gear_alpha", GEAR_ALPHA_DEFAULT)));
         opacity = Math.max(5, Math.min(100, p.getInt("opacity", OPACITY_DEFAULT))) / 100f; sizeK = Math.max(60, Math.min(160, p.getInt("size", SIZE_DEFAULT))) / 100f;
-        shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); autoAdsFire = p.getBoolean("auto_ads_fire", true); tick = p.getBoolean("tick", false);
+        shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); autoAdsFire = p.getBoolean("auto_ads_fire", true); autoSprintLock = p.getBoolean("auto_sprint_lock", true);
+        if (!autoSprintLock) sprintLocked = false; hideLeftStick = p.getBoolean("hide_left_stick", false); tick = p.getBoolean("tick", false);
         autoHide = p.getBoolean("pad_autohide", false); autoHideSec = Math.max(2, Math.min(30, p.getInt("pad_autohide_s", 5)));
         if (!autoHide) autoHidden = false;
 
@@ -365,32 +369,54 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     }
     // a stick's box with its centre at the floating base while a finger holds it there (home otherwise)
     private float[] stickBox(Ctl s) { float[] b = box(s); if (!Float.isNaN(s.bx)) { b[0] = s.bx; b[1] = s.by; } return b; }
+    private float[] sprintBtnPos(Ctl s) {
+        float[] b = stickBox(s);
+        return new float[] { b[0], Math.max(b[2] * 0.55f, b[1] - b[2] * 1.95f), b[2] * 0.44f };
+    }
     private void moveStick(Ctl s, float x, float y) {
         float[] b = stickBox(s); float R = b[2], dx = x - b[0], dy = y - b[1], d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (!s.right) {
+            float[] sp = sprintBtnPos(s);
+            boolean over = Math.hypot(x - sp[0], y - sp[1]) <= sp[2] * 1.45f || (y <= sp[1] + sp[2] * 0.6f && Math.abs(x - sp[0]) <= sp[2] * 1.6f);
+            if (over && !sprintHover) sprintPulseUntil = SystemClock.uptimeMillis() + 90;
+            sprintHover = over;
+        }
         if (d > R) { dx *= R / d; dy *= R / d; }
         s.kx = dx; s.ky = dy; s.travel = Math.max(s.travel, d);
     }
-    private void grab(Ctl s, int id, float x, float y) { float[] b = box(s); s.onKnob = Math.hypot(x - b[0], y - b[1]) <= b[2]; s.bx = Float.NaN; s.pointer = id; s.down = SystemClock.uptimeMillis(); moveStick(s, x, y); s.travel = 0; }
-    // [issue #40] the floating move stick: the base goes under the finger, the knob starts centred on it
+    private void grab(Ctl s, int id, float x, float y) {
+        if (!s.right) { sprintLocked = false; sprintHover = false; }
+        float[] b = box(s); s.onKnob = Math.hypot(x - b[0], y - b[1]) <= b[2]; s.bx = Float.NaN; s.pointer = id; s.down = SystemClock.uptimeMillis(); moveStick(s, x, y); s.travel = 0;
+    }
     private void grabFloat(Ctl s, int id, float x, float y) {
+        if (!s.right) { sprintLocked = false; sprintHover = false; }
         float[] b = box(s); s.onKnob = Math.hypot(x - b[0], y - b[1]) <= b[2];
         s.bx = x; s.by = y; s.pointer = id; s.down = SystemClock.uptimeMillis(); s.kx = s.ky = 0; s.travel = 0;
     }
     private boolean floats(Ctl s) { return floatOn && s.kind == K_STICK && !s.right; }
     private Ctl moveCtl() { for (Ctl c : ctls) if (c.kind == K_STICK && !c.right) return c; return null; }
-    // a free spot on the move stick's side: the left float_zone of the width (the right one when the stick sits on the right half), below the top strip
     private boolean inFloatZone(Ctl s, float x, float y) {
         float W = getWidth(), H = getHeight(); if (y < FLOAT_TOP * H) return false;
         return box(s)[0] <= W / 2 ? x < floatZone * W : x > (1 - floatZone) * W;
     }
-    private void release(Ctl s) {   // a short tap on a stick's knob still presses L3 / R3
+    private void release(Ctl s) {
         float R = box(s)[2];
-        if (s.onKnob && s.travel < 0.5f * R && SystemClock.uptimeMillis() - s.down < 300 && s.clickKey != 0
-            && !(l3Locked && s.clickKey == KeyEvent.KEYCODE_BUTTON_THUMBL)) {   // [BL2] L3 锁着时摇杆的短按不发（否则会把锁松开）
+        if (!s.right && sprintHover) {
+            sprintHover = false;
+            if (autoSprintLock) {
+                sprintLocked = true;
+                sprintPulseUntil = SystemClock.uptimeMillis() + 90;
+                s.pointer = -1; s.kx = 0; s.ky = -R;
+                return;
+            }
+        }
+        if (!s.right) { sprintLocked = false; sprintHover = false; }
+        if (s.onKnob && s.travel < 0.5f * R && SystemClock.uptimeMillis() - s.down < 300 && s.clickKey != 0) {
             final int k = s.clickKey; key(k, true); postDelayed(() -> key(k, false), 120);
         }
         s.pointer = -1; s.kx = s.ky = 0; s.bx = Float.NaN;
     }
+
     private void dpadAt(Ctl c, float x, float y) {
         float[] b = box(c); float dx = (x - b[0]) / b[2], dy = (y - b[1]) / b[3], m = (float) Math.sqrt(dx * dx + dy * dy);
         c.dirBits = 0;
@@ -499,7 +525,8 @@ if (autoAdsFire) {
     }
 }
 
-        if (l3Locked) want.add(KeyEvent.KEYCODE_BUTTON_THUMBL);   // [BL2] L3 锁定 = 一直按住
+              if (SystemClock.uptimeMillis() < sprintPulseUntil) want.add(KeyEvent.KEYCODE_BUTTON_THUMBL);
+   // [BL2] L3 锁定 = 一直按住
         for (Integer k : new ArrayList<>(sent)) if (!want.contains(k)) { key(k, false); sent.remove(k); }
         boolean pressed = false;
         for (Integer k : want) if (sent.add(k)) { key(k, true); pressed = true; mapKeyPressed(k); }
@@ -515,15 +542,16 @@ if (autoAdsFire) {
         if (wheelOn) { rx += wheelX; ry += wheelY; }
         // [BL2] L3 锁定：每次从静止起步补发一次 L3 按下。游戏停步后会清掉冲刺，光靠一直按住 L3 不够。
         // [BL2] L3 latch: re-send one L3 press on every start from standstill (the game drops the sprint when movement stops).
-        if (l3Locked) {
-            final int L3 = KeyEvent.KEYCODE_BUTTON_THUMBL;
-            boolean moving = Math.sqrt(lx * lx + ly * ly) > 0.15f;
-            if (moving && !l3Moving) {
-                sent.remove(L3); key(L3, false);
-                postDelayed(() -> { synchronized (lock) { if (l3Locked && sent.add(L3)) key(L3, true); } }, 50);
-            }
-            l3Moving = moving;
-        } else l3Moving = false;
+              if (sprintLocked || sprintHover) {
+          final int L3 = KeyEvent.KEYCODE_BUTTON_THUMBL;
+          boolean moving = Math.sqrt(lx * lx + ly * ly) > 0.15f;
+          if (moving && !l3Moving) {
+              sprintPulseUntil = SystemClock.uptimeMillis() + 90;
+              sendKeys();
+          }
+          l3Moving = moving;
+      } else l3Moving = false;
+
         DmActivity.nativePadAxes(PAD_DEVICE, lx, ly, Math.max(-1, Math.min(1, rx + lookX)), Math.max(-1, Math.min(1, ry + lookY)), 0, 0, 0, 0);
     }
     // The wheel key held by any control (a button or the d-pad never carries it): look-finger travel then goes to wheelX / wheelY.
@@ -607,11 +635,14 @@ if (autoAdsFire) {
                 the active controller in front_android.c) */ }
             else if (c != null && c.kind == K_STICK && c.pointer < 0) { if (floats(c)) grabFloat(c, id, x, y); else grab(c, id, x, y); }
             else if (c != null && c.kind == K_DPAD && c.pointer < 0) { c.pointer = id; dpadAt(c, x, y); }
-            else if (c != null && c.kind == K_BUTTON && "ls".equals(c.name)) { l3Locked = !l3Locked; l3Moving = false; }   // [BL2] L3：点一下锁住（长按），再点一下松开
+                      else if (sprintLocked && (ms = moveCtl()) != null && Math.hypot(x - sprintBtnPos(ms)[0], y - sprintBtnPos(ms)[1]) <= sprintBtnPos(ms)[2] * 1.5f) {
+              sprintLocked = false; ms.kx = ms.ky = 0; ms.bx = Float.NaN;
+          }
+             // [BL2] L3：点一下锁住（长按），再点一下松开
             else if (c != null && c.kind == K_CHEAT && c.pointer < 0) { c.pointer = id; }   // [BL2] AI 按钮：按下高亮，抬起时发命令
             else if (c != null && c.kind == K_BUTTON && c.pointer < 0) { c.pointer = id; if (c.look && fireLook.pointer < 0) lookStart(fireLook, id, x, y);
                 if (wheelKey != 0 && c.key == wheelKey && wheelLook.pointer < 0) lookStart(wheelLook, id, x, y); }
-            else if (c == null && floatOn && (ms = moveCtl()) != null && ms.pointer < 0 && visible(ms) && inFloatZone(ms, x, y)) grabFloat(ms, id, x, y);   // [issue #40]
+            else if (c == null && (floatOn || hideLeftStick) && (ms = moveCtl()) != null && ms.pointer < 0 && visible(ms) && inFloatZone(ms, x, y)) grabFloat(ms, id, x, y);   // [issue #40]
             else if (lookOn && look.pointer < 0) lookStart(look, id, x, y);   // any other free spot turns the view
             break;
         }
@@ -811,7 +842,7 @@ if (autoAdsFire) {
         if (builtFor != wantLayout()) { post(() -> { synchronized (lock) { ensureBuilt(); } redraw(); }); return PadSurface.NOT_READY; }   // the controls are built on the UI thread
         long s = 17;
         s = s * 31 + w; s = s * 31 + ht; s = s * 31 + builtFor; s = s * 31 + ctls.size();
-        s = s * 31 + ((edit ? 1 : 0) | (controllerMode ? 2 : 0) | (shown ? 4 : 0) | (showFps ? 8 : 0) | (split ? 16 : 0) | gearMode << 5 | (autoHidden ? 128 : 0) | (l3Locked ? 256 : 0));
+        s = s * 31 + ((edit ? 1 : 0) | (controllerMode ? 2 : 0) | (shown ? 4 : 0) | (showFps ? 8 : 0) | (split ? 16 : 0) | gearMode << 5 | (autoHidden ? 128 : 0) | (sprintLocked ? 512 : 0) | (sprintHover ? 1024 : 0) | (hideLeftStick ? 2048 : 0));
         s = s * 31 + Float.floatToIntBits(opacity); s = s * 31 + Float.floatToIntBits(sizeK); s = s * 31 + gearAlpha;
         s = s * 31 + skinPack.hashCode(); s = s * 31 + preset.hashCode();
         s = s * 31 + (edSel == null ? -1 : ctls.indexOf(edSel)); s = s * 31 + edBtnDown;
@@ -826,13 +857,49 @@ if (autoAdsFire) {
     }
     @Override public void paint(Canvas c) { drawPad(c); }
     private void drawPad(Canvas c) {
-        if (!edit) drawFps(c);
-        skin.select(skinPack, PadSkin.layoutFor(getWidth(), getHeight()));
-        if (edit) c.drawColor(0x55000000);
-        for (Ctl k : ctls) if (k.kind != K_MENU && (edit || visible(k))) drawCtl(c, k);
-        for (Ctl k : ctls) if (k.kind == K_MENU && (edit || visible(k))) drawCtl(c, k);   // [BL2] 齿轮也按同一规则隐藏
-        if (edit) drawEditor(c);
+    if (!edit) drawFps(c);
+    skin.select(skinPack, PadSkin.layoutFor(getWidth(), getHeight()));
+    if (edit) c.drawColor(0x55000000);
+    for (Ctl k : ctls) {
+    if (k.kind == K_MENU || (!edit && !visible(k))) continue;
+    if (!edit && hideLeftStick && k.kind == K_STICK && !k.right && k.pointer < 0 && !sprintLocked) continue;
+    drawCtl(c, k);
+}
+
+    Ctl ms = moveCtl();
+    if (!edit && ms != null && visible(ms) && (ms.pointer >= 0 || sprintLocked)) {
+        float[] sb = stickBox(ms), sp = sprintBtnPos(ms);
+        float al = opacity;
+        boolean active = sprintLocked || sprintHover;
+
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeWidth(1.5f * dp);
+        line.setColor(active ? 0xffffd54f : 0x70ffffff);
+        line.setAlpha(Math.round((active ? 0xd0 : 0x60) * al));
+        c.drawLine(sp[0], sb[1] - sb[2], sp[0], sp[1] + sp[2], line);
+
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(sprintLocked ? 0xb0ffa000 : (sprintHover ? 0x80ffffff : 0x55000000));
+        fill.setAlpha(Math.round(((sprintLocked ? 0xb0 : sprintHover ? 0x80 : 0x55)) * al));
+        c.drawCircle(sp[0], sp[1], sp[2], fill);
+
+        line.setStrokeWidth((active ? 2.5f : 1.5f) * dp);
+        line.setColor(active ? 0xffffd54f : 0xb0ffffff);
+        line.setAlpha(Math.round((active ? 0xff : 0xb0) * al));
+        c.drawCircle(sp[0], sp[1], sp[2], line);
+
+        text.setColor(0xffffffff);
+        text.setAlpha(Math.round(0xf0 * al));
+        text.setTextSize(sp[2] * 0.95f);
+        c.drawText("»", sp[0], sp[1] + sp[2] * 0.30f, text);
+        text.setTextSize(Math.max(8 * dp, sp[2] * 0.42f));
+        c.drawText(sprintLocked ? "LOCKED" : "SPRINT", sp[0], sp[1] + sp[2] * 1.45f, text);
+        line.setStrokeWidth(2 * dp);
     }
+
+    for (Ctl k : ctls) if (k.kind == K_MENU && (edit || visible(k))) drawCtl(c, k);
+    if (edit) drawEditor(c);
+}
     private float alphaOf(Ctl k) {
         if (k.kind == K_MENU) return k.pointer >= 0 ? 1 : gearMode == GEAR_FADED ? gearAlpha / 100f : 1;
         float a = edit ? Math.max(opacity, 0.7f) : opacity;
@@ -848,11 +915,10 @@ if (autoAdsFire) {
         float bw = b[2], bh = b[3];
         if (!k.win && (k.name.equals("l") || k.name.equals("r") || k.name.equals("zl") || k.name.equals("zr") || k.kind == K_MENU)) bw = b[2] * 1.6f;
         if (skin.draw(c, k.name, b[0], b[1], bw, bh, held, k.dirBits, kx, ky, sa, getHeight())) {
-            if (l3Locked && "ls".equals(k.name)) drawLock(c, b[0], b[1], Math.min(b[2], b[3]), al);
+            
             return;
         }
         drawClassic(c, k, b, al, held);
-        if (l3Locked && "ls".equals(k.name)) drawLock(c, b[0], b[1], Math.min(b[2], b[3]), al);
     }
     // [BL2] L3 锁定标记：按钮右上角的小锁
     private void drawLock(Canvas c, float x, float y, float r, float al) {
