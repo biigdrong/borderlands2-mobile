@@ -1698,31 +1698,37 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    double raw_dx = 0.0, raw_dy = 0.0;
-dm_touch_look_add(0.0f, 0.0f, -12345.0f);
-raw_dx = g_bl2_drain_x;
-raw_dy = g_bl2_drain_y;
+        double raw_dx = 0.0, raw_dy = 0.0;
+    dm_touch_look_add(0.0f, 0.0f, -12345.0f);
+    raw_dx = g_bl2_drain_x;
+    raw_dy = g_bl2_drain_y;
 
-    // Query live zoomed FOV from PlayerCamera->GetFOVAngle() on game thread
-    float live_fov = 85.0f;
-    if (g_cam_off > 0 && g_fn_getfov && g_proc_event) {
-        uint64_t cam = rd64(g_pc_inst + g_cam_off);
-        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
-            uint8_t fpar[16] __attribute__((aligned(16))) = {0};
-            cheat_pe((void *)(uintptr_t)cam, (void *)(uintptr_t)g_fn_getfov, fpar);
-            float f = 0.0f;
-            memcpy(&f, fpar, 4);
-            if (f >= 5.0f && f < 140.0f) live_fov = f;
-        }
-    }
-    __atomic_store_n(&g_is_sniper_zoom, (live_fov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
 
     // Smooth active touch deltas across rendered frames
     g_smooth_dx = g_smooth_dx * 0.42 + raw_dx * 0.58;
     g_smooth_dy = g_smooth_dy * 0.42 + raw_dy * 0.58;
     if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
     if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
-    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return; 
+
+    // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown!
+    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
+
+    // Query live zoomed FOV safely only while actively swiping
+    float live_fov = 85.0f;
+    if (g_pc_inst && g_cam_off > 0 && g_fn_getfov && g_proc_event) {
+        uint64_t cam = rd64(g_pc_inst + g_cam_off);
+        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
+            uint64_t cam_cls = rd64(cam + 0x50);
+            if (cam_cls >= 0x1000000000ull && cam_cls < 0x1a00000000ull) {
+                uint8_t fpar[16] __attribute__((aligned(16))) = {0};
+                cheat_pe((void *)(uintptr_t)cam, (void *)(uintptr_t)g_fn_getfov, fpar);
+                float f = 0.0f;
+                memcpy(&f, fpar, 4);
+                if (f >= 5.0f && f < 140.0f) live_fov = f;
+            }
+        }
+    }
+    __atomic_store_n(&g_is_sniper_zoom, (live_fov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
 
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
     int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
