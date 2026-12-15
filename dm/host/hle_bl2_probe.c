@@ -1636,7 +1636,8 @@ extern void dm_touch_look_drain(double *out_dx, double *out_dy) __attribute__((w
 
 static double g_smooth_dx, g_smooth_dy;
 static double g_rem_p, g_rem_y;
-static int g_cam_off = -1, g_cam_fov_off = -1;
+static int g_cam_off = -1;
+static uint64_t g_fn_getfov;
 
 static void bl2_find_turn_offsets(void) {
     for (int32_t i = 0; i < g_gobj_num; i++) {
@@ -1651,10 +1652,13 @@ static void bl2_find_turn_offsets(void) {
         if (g_cam_off < 0 && esz == 8 && off >= 0x200 && off < 0x1000 && cheat_name_is(o, "PlayerCamera")) {
             g_cam_off = off;
             cheat_log("[bl2-rot] LOCKED PlayerCamera @+0x%x", g_cam_off);
-        } else if (g_cam_fov_off < 0 && esz == 4 && off >= 0x100 && off < 0x1000 && cheat_name_is(o, "FOVAngle")) {
-            g_cam_fov_off = off;
-            cheat_log("[bl2-rot] LOCKED FOVAngle @+0x%x", g_cam_fov_off);
         }
+    }
+    uint64_t cam_cls = cheat_class_with_member("Camera", "GetFOVAngle");
+    if (!cam_cls) cam_cls = cheat_class_with_member("PlayerCamera", "GetFOVAngle");
+    if (cam_cls) {
+        g_fn_getfov = cheat_member(cam_cls, "GetFOVAngle", NULL);
+        if (g_fn_getfov) cheat_log("[bl2-rot] LOCKED GetFOVAngle=0x%llx", (unsigned long long)g_fn_getfov);
     }
 }
 
@@ -1664,15 +1668,13 @@ static void bl2_apply_direct_touch_look(void) {
 
     double raw_dx = 0.0, raw_dy = 0.0;
     dm_touch_look_drain(&raw_dx, &raw_dy);
-    if (raw_dx == 0.0 && raw_dy == 0.0) {
-        g_smooth_dx = 0.0;
-        g_smooth_dy = 0.0;
-        return;
-    }
 
-    // Smooth active swipe samples without frame-phase beat stutter
-    g_smooth_dx = g_smooth_dx * 0.30 + raw_dx * 0.70;
-    g_smooth_dy = g_smooth_dy * 0.30 + raw_dy * 0.70;
+    // Frame-locked exponential smoothing (runs once per presented frame in dm_bl2_cheat_tick!)
+    g_smooth_dx = g_smooth_dx * 0.42 + raw_dx * 0.58;
+    g_smooth_dy = g_smooth_dy * 0.42 + raw_dy * 0.58;
+    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
+    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
+    if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) return;
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
@@ -1721,27 +1723,22 @@ static void bl2_apply_direct_touch_look(void) {
         urot_scale = (v > 0.0) ? v : 55000.0;
     }
 
-    // Read live zoomed FOV from PlayerCamera (minimum valid float in CameraCache +0x870..+0x960)
+    // Query live zoomed FOV directly from PlayerCamera->GetFOVAngle()
     float live_fov = 85.0f;
-    if (g_cam_off > 0) {
+    if (g_cam_off > 0 && g_fn_getfov && g_proc_event) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
         if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
-            for (int off = 0x870; off <= 0x960; off += 4) {
-                float f = *(volatile float *)(uintptr_t)(cam + off);
-                if (f >= 5.0f && f < live_fov) {
-                    live_fov = f;
-                }
-            }
+            uint8_t fpar[16] __attribute__((aligned(16))) = {0};
+            cheat_pe((void *)(uintptr_t)cam, (void *)(uintptr_t)g_fn_getfov, fpar);
+            float f = 0.0f;
+            memcpy(&f, fpar, 4);
+            if (f >= 5.0f && f < 140.0f) live_fov = f;
         }
     }
 
-    double fov_mult = (double)live_fov / 85.0;
-    if (live_fov < 55.0f) {
-        // Extra precision & smoothing when zoomed into ADS / sniper scopes
-        fov_mult *= 0.55;
-        g_smooth_dx = g_smooth_dx * 0.50 + raw_dx * 0.50;
-        g_smooth_dy = g_smooth_dy * 0.50 + raw_dy * 0.50;
-    }
+    // Quadratic FOV curve: sniper scope (15 deg) scales down smoothly without overshooting
+    double ratio = (double)live_fov / 85.0;
+    double fov_mult = (live_fov < 65.0f) ? (ratio * ratio * 1.15) : ratio;
 
     g_rem_p -= g_smooth_dy * urot_scale * fov_mult;
     g_rem_y += g_smooth_dx * urot_scale * fov_mult;
@@ -1770,7 +1767,6 @@ static void pe_hook(void *o, void *f, void *p, void *r) {
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
     g_pe_orig(o, f, p, r);
-    bl2_apply_direct_touch_look();
 }
 
 // 最小 ARM64 hook：目标前 16 字节搬到跳板（+ ldr x16/br 回 target+16），再在目标写 ldr x16/br 到 hook
@@ -1986,9 +1982,12 @@ static void cheat_run(char *line) {
     cheat_log("%s%s%s：执行", sp, *arg ? " " : "", arg);
     cheat_pe((void *)(uintptr_t)g_cheat_inst, (void *)(uintptr_t)fn, nparms ? par : NULL);
 }
+
 // 出图钩子每帧调一次（每 16 帧才看文件）；只读文件 + 一次 ProcessEvent
 void dm_bl2_cheat_tick(void) {
-    if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1 || !g_dir[0]) return;
+    if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
+    bl2_apply_direct_touch_look();
+    if (!g_dir[0]) return;
     // 时间循环：每 5 秒把时间推 3 小时（和帧率无关）
     if (g_cycle_on && g_fn_timeofday) {
         time_t now = time(NULL);
