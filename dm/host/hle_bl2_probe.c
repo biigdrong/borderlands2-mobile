@@ -1668,6 +1668,12 @@ static void bl2_find_turn_offsets(void) {
     }
 }
 
+static volatile int g_is_sniper_zoom;
+
+__attribute__((visibility("default"))) int dm_bl2_is_sniper_zoom(void) {
+    return __atomic_load_n(&g_is_sniper_zoom, __ATOMIC_RELAXED);
+}
+
 static uint64_t g_last_rot_ns;
 
 static void bl2_apply_direct_touch_look(void) {
