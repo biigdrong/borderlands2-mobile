@@ -1703,7 +1703,7 @@ static void bl2_apply_direct_touch_look(void) {
         // Still update sniper zoom state if ADS is held so release-to-fire triggers accurately
         if (g_bl2_ads_held && g_pc_inst && g_cam_off > 0) {
             uint64_t cam = rd64(g_pc_inst + g_cam_off);
-            if (cam >= 0x108c000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+            if (cam >= 0x1040000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
                 float zfov = 85.0f;
                 for (int off = 0x400; off <= 0x900; off += 4) {
                     float f = *(volatile float *)(uintptr_t)(cam + off);
@@ -1727,12 +1727,12 @@ static void bl2_apply_direct_touch_look(void) {
             g_gobj_num = rd32(g_gobj_sym + 8);
             for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
                 uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
-                if (o < 0x108c000000ull || o >= 0x1a00000000ull) continue;
+                if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
                 if (rd64(o + 0x50) != g_pc_cls) continue;
                 // Skip Default__ CDO (its Outer at +0x40 is the package, whereas live PC's Outer is World/Level and has a non-null PlayerCamera at g_cam_off)
                 uint64_t outer = rd64(o + 0x40);
                 if (outer < 0x1000000000ull || outer >= 0x1a00000000ull) continue;
-                if (g_cam_off > 0 && rd64(o + g_cam_off) < 0x108c000000ull) continue;
+                if (g_cam_off > 0 && rd64(o + g_cam_off) < 0x1040000000ull) continue;
                 g_pc_inst = o;
                 cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
                 break;
@@ -1745,7 +1745,7 @@ static void bl2_apply_direct_touch_look(void) {
     float live_fov = 85.0f;
     if (g_cam_off > 0) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
-        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+        if (cam >= 0x1040000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
             for (int off = 0x400; off <= 0x900; off += 4) {
                 float f = *(volatile float *)(uintptr_t)(cam + off);
                 if (f >= 5.0f && f < live_fov) {
