@@ -1730,17 +1730,19 @@ static void bl2_apply_direct_touch_look(void) {
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
-            if (g_gobj_data >= 0x1000000000ull && g_gobj_num > 0 && g_gobj_num < 500000) {
+                if (g_gobj_data >= 0x1000000000ull && g_gobj_num > 0 && g_gobj_num < 500000) {
+                uint64_t best_pc = 0;
                 for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
                     uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
-                    if (o < 0x1000000000ull || o >= 0x1a00000000ull) continue;
+                    if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
                     if (rd64(o + 0x50) != g_pc_cls) continue;
-                    // Live WillowPlayerController has a valid PlayerCamera pointer at g_cam_off (Default__ CDO has 0)
                     uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
-                    if (cam < 0x1000000000ull || cam >= 0x1a00000000ull) continue;
-                    g_pc_inst = o;
-                    cheat_log("[bl2-rot] LIVE PlayerController=0x%llx (cam=0x%llx)", (unsigned long long)g_pc_inst, (unsigned long long)cam);
-                    break;
+                    if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
+                    if (!best_pc && rd64(o + 0x40) != 0) best_pc = o;
+                }
+                if (best_pc) {
+                    g_pc_inst = best_pc;
+                    cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
                 }
             }
         }
