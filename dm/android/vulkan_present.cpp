@@ -794,9 +794,9 @@ bool make_slot(Slot &s, uint32_t width, uint32_t height, VkFormat f, VkImageUsag
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     return vkCreateImageView(device, &vi, nullptr, &s.view) == VK_SUCCESS;
 }
-
-bool ensure(uint32_t width, uint32_t height, VkFormat f) {
+bool ensure(uint32_t width, uint32_t height, VkFormat raw_f) {
     if (!enabled()) return false;
+    VkFormat f = (raw_f == VK_FORMAT_B8G8R8A8_UNORM || raw_f == VK_FORMAT_B8G8R8A8_SRGB) ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
     if (interp && w == width && h == height && fmt == f) return true;
     destroy_all();
     zerofg::CreateInfo ci{};
@@ -867,15 +867,15 @@ bool generate_midpoint(VkCommandBuffer cmd, VkImage src, VkFormat f, uint32_t wi
     b[1].srcAccessMask = 0; b[1].dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, b + 1);
 
-    zerofg::Image z_prev{}, z_cur{}, z_out{};
+        zerofg::Image z_prev{}, z_cur{}, z_out{};
     z_prev.image = prev.img; z_prev.view = prev.view; z_prev.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    z_prev.format = f; z_prev.width = width; z_prev.height = height; z_prev.usage = VK_IMAGE_USAGE_SAMPLED_BIT; z_prev.sequence = prev.seq;
+    z_prev.format = zfg::fmt; z_prev.width = width; z_prev.height = height; z_prev.usage = VK_IMAGE_USAGE_SAMPLED_BIT; z_prev.sequence = prev.seq;
 
     z_cur.image = cur.img; z_cur.view = cur.view; z_cur.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    z_cur.format = f; z_cur.width = width; z_cur.height = height; z_cur.usage = VK_IMAGE_USAGE_SAMPLED_BIT; z_cur.sequence = cur.seq;
+    z_cur.format = zfg::fmt; z_cur.width = width; z_cur.height = height; z_cur.usage = VK_IMAGE_USAGE_SAMPLED_BIT; z_cur.sequence = cur.seq;
 
     z_out.image = out_slot.img; z_out.view = out_slot.view; z_out.layout = VK_IMAGE_LAYOUT_GENERAL;
-    z_out.format = f; z_out.width = width; z_out.height = height; z_out.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    z_out.format = zfg::fmt; z_out.width = width; z_out.height = height; z_out.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
     zerofg::Status st = interp->Interpolate(cmd, ctx_idx++ % 3, z_prev, z_cur, 0.5f, z_out);
     if (st != zerofg::Status::kSuccess) return false;
