@@ -831,14 +831,14 @@ bool ensure(uint32_t width, uint32_t height, VkFormat f) {
 
 // Copies `src` (in TRANSFER_SRC_OPTIMAL) into `cur_slot`, runs ZeroFG midpoint (0.5f) into `out_slot`
 // (leaving `out_slot` in TRANSFER_SRC_OPTIMAL), and returns true when a synthesized frame is ready to present first.
-bool generate_midpoint(VkCommandBuffer cmd, VkImage src, VkFormat f, uint32_t width, uint32_t height) {
+bool generate_midpoint(VkCommandBuffer cmd, VkImage src, VkFormat f, uint32_t width, uint32_t height, int32_t src_x = 0, int32_t src_y = 0) {
     if (!ensure(width, height, f)) return false;
     Slot &cur = hist[hist_idx];
     Slot &prev = hist[hist_idx ^ 1];
     hist_idx ^= 1;
     cur.seq = ++seq;
 
-    // Transition cur -> TRANSFER_DST and copy current frame into history ring
+    // Transition cur -> TRANSFER_DST and copy active cropped frame into history ring
     VkImageMemoryBarrier b[2]{};
     for (auto &x : b) { x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER; x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; x.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; }
     b[0].image = cur.img; b[0].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -847,9 +847,11 @@ bool generate_midpoint(VkCommandBuffer cmd, VkImage src, VkFormat f, uint32_t wi
 
     VkImageCopy cp{};
     cp.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    cp.srcOffset = {src_x, src_y, 0};
     cp.dstSubresource = cp.srcSubresource;
     cp.extent = {width, height, 1};
     vkCmdCopyImage(cmd, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, cur.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+
 
     // Transition cur -> SHADER_READ_ONLY_OPTIMAL for ZeroFG sampling
     b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b[0].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -1011,10 +1013,14 @@ int present_body(VkImage source,VkFormat source_format,uint32_t width,uint32_t h
     if (fsr) { src.srcOffsets[0] = {bsx, bsy, 0}; src.srcOffsets[1] = {bsx + bsw, bsy + bsh, 1}; }
 
 #ifdef DM_ZEROFG
-    if (zfg::enabled() && x == 0 && y == 0 && w == int(width) && h == int(height) &&
-        zfg::generate_midpoint(cmd, real_src, real_fmt, real_w, real_h)) {
+    uint32_t z_w = fsr ? uint32_t(dw) : uint32_t(bw);
+    uint32_t z_h = fsr ? uint32_t(dh) : uint32_t(h);
+    if (zfg::enabled() && zfg::generate_midpoint(cmd, real_src, real_fmt, z_w, z_h, fsr ? 0 : bx, fsr ? 0 : y)) {
         // 1. Blit & present the synthesized midpoint frame (phase = 0.5) first
-        vkCmdBlitImage(cmd, zfg::out_slot.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &src, filter);
+        VkImageBlit zsrc = src;
+        zsrc.srcOffsets[0] = {0, 0, 0};
+        zsrc.srcOffsets[1] = {int32_t(z_w), int32_t(z_h), 1};
+        vkCmdBlitImage(cmd, zfg::out_slot.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &zsrc, filter);
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = 0;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
