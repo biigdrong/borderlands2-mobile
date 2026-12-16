@@ -807,6 +807,8 @@ bool ensure(uint32_t width, uint32_t height, VkFormat f) {
     ci.mode = zerofg::Mode::kReallyZero;
     ci.backend = zerofg::Backend::kAuto;
     ci.frame_context_count = 3;
+    ci.capabilities.effective_api_version = VK_API_VERSION_1_3;
+    ci.capabilities.synchronization2_enabled = true;
     zerofg::Status st = zerofg::Status::kSuccess;
     interp = zerofg::Interpolator::Create(ci, &st);
     if (!interp || st != zerofg::Status::kSuccess) {
