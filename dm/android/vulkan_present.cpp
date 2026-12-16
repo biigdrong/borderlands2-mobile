@@ -395,6 +395,9 @@ void destroy_present_semaphores(){for(auto s:finished)if(s)vkDestroySemaphore(de
 // Call only after queue idle. Base WSI teardown follows the WaitIdle convention,
 // which is not the explicit presentation-fence guarantee of swapchain_maintenance1.
 void destroy_swap(){destroy_present_semaphores();if(nrp::mode)nrp::drop();if(nrr::mode)nrr::drop();if(swapchain)vkDestroySwapchainKHR(device,swapchain,nullptr);swapchain=VK_NULL_HANDLE;images.clear();if(surface)vkDestroySurfaceKHR(instance,surface,nullptr);surface=VK_NULL_HANDLE;if(active)ANativeWindow_release(active);active=nullptr;}
+#ifdef DM_ZEROFG
+namespace zfg { void destroy_all(); }
+#endif
 void cleanup_initialization(){
     if(queue)vkQueueWaitIdle(queue);
     if(device){if(fence)vkDestroyFence(device,fence,nullptr);if(acquired)vkDestroySemaphore(device,acquired,nullptr);if(command_pool)vkDestroyCommandPool(device,command_pool,nullptr);}
@@ -1274,7 +1277,8 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
 #endif
     }
 
-    VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="dm-android";ai.apiVersion=VK_API_VERSION_1_1; #ifdef DM_ZEROFG
+        VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="dm-android";ai.apiVersion=VK_API_VERSION_1_1;
+#ifdef DM_ZEROFG
     if (zfg::enabled()) ai.apiVersion = VK_API_VERSION_1_3;
 #endif
 #ifdef DM_GAME_ETERNAL
