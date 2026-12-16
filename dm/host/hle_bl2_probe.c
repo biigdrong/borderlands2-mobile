@@ -1717,7 +1717,7 @@ static void bl2_apply_direct_touch_look(void) {
         return;
     }
 
-    if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
+        if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
         g_pc_inst = 0;
         g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
@@ -1729,9 +1729,10 @@ static void bl2_apply_direct_touch_look(void) {
                 uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
                 if (o < 0x108c000000ull || o >= 0x1a00000000ull) continue;
                 if (rd64(o + 0x50) != g_pc_cls) continue;
-                if (cheat_name_is(o, "Default__WillowPlayerController")) continue;
+                // Skip Default__ CDO (its Outer at +0x40 is the package, whereas live PC's Outer is World/Level and has a non-null PlayerCamera at g_cam_off)
                 uint64_t outer = rd64(o + 0x40);
                 if (outer < 0x1000000000ull || outer >= 0x1a00000000ull) continue;
+                if (g_cam_off > 0 && rd64(o + g_cam_off) < 0x108c000000ull) continue;
                 g_pc_inst = o;
                 cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
                 break;
@@ -1759,18 +1760,20 @@ static void bl2_apply_direct_touch_look(void) {
     int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
     int32_t cur_y = rot[1];
 
-    if (!g_mirrors_done && cur_p != 0 && cur_y != 0) {
+    // Match mirror offsets whenever yaw is non-zero (pitch is often 0 when spawning level!)
+    if (!g_mirrors_done && cur_y != 0) {
         g_mirrors_done = 1;
         for (int off = 0xb0; off <= 0x600; off += 4) {
             int32_t v = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off);
             int32_t vp = (int32_t)(int16_t)(v & 0xFFFF);
-            if (vp == cur_p && g_num_pitch < 8) {
+            if (cur_p != 0 && vp == cur_p && g_num_pitch < 8) {
                 g_pitch_offs[g_num_pitch++] = off;
             } else if (v == cur_y && g_num_yaw < 8) {
                 g_yaw_offs[g_num_yaw++] = off;
             }
         }
     }
+
 
     static double urot_scale = -1.0;
     if (urot_scale < 0.0) {
