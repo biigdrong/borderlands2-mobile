@@ -809,6 +809,12 @@ bool ensure(uint32_t width, uint32_t height, VkFormat raw_f) {
     ci.frame_context_count = 3;
     ci.capabilities.effective_api_version = VK_API_VERSION_1_3;
     ci.capabilities.synchronization2_enabled = true;
+    ci.capabilities.shader_storage_image_extended_formats_enabled = true;
+    ci.capabilities.subgroup_size = 64;
+    ci.capabilities.subgroup_supported_stages = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.capabilities.subgroup_supported_operations = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
+
+    
     zerofg::Status st = zerofg::Status::kSuccess;
     interp = zerofg::Interpolator::Create(ci, &st);
     if (!interp || st != zerofg::Status::kSuccess) {
