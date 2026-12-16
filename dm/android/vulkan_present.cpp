@@ -1084,7 +1084,7 @@ int present_body(VkImage source,VkFormat source_format,uint32_t width,uint32_t h
 #endif
     XTRACE_BEGIN("dm-queue-present");VkResult pr=vkQueuePresentKHR(queue,&pi);XTRACE_END();
     if(overlap){flight^=1;if(pr!=VK_SUCCESS && pr!=VK_SUBOPTIMAL_KHR && (r=vkQueueWaitIdle(queue)))return r;}
-    else{if((r=vkWaitForFences(device,1,&done,VK_TRUE,10000000000ull)))return r;if((r=vkResetFences(device,1,&done)))return r;in_flight[0]=false;if((r=vkQueueWaitIdle(queue)))return r;
+    else{if((r=vkWaitForFences(device,1,&done,VK_TRUE,10000000000ull)))return r;if((r=vkResetFences(device,1,&done)))return r;in_flight[0]=false;
         if(nrr::mode==NRR_MODE_CHECK)nrr::probe_collect(0);
 #ifdef DM_TL2_MAIN
         icons::collect(0);
@@ -1280,8 +1280,8 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
     {const char *e=getenv("DM_NR_PRESENT");nrp::mode=e && *e?nrp_clamp_mode(atol(e)):0;   // [DOS2] NR-11 (the engine reads the same switch)
      if(nrp::mode)__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[nr] DM_NR_PRESENT=%d: %s",nrp::mode,nrp::on()?"swapchain images are colour attachments; the engine may render the last passes into them":"count only (the presenter answers questions, changes nothing)");}
     #ifdef DM_ZEROFG
-    if (zfg::enabled()) nrp::mode = 0;
-#endif
+    if (zfg::enabled()) { nrp::mode = 0; overlap = false; }
+    #endif
 
     dm_vk_format_list=0;dm_vk_custom_border=0;dm_vk_descriptor_indexing=0;dm_vk_cond_render=0;dm_vk_compr_ctl=0;dm_vk_ifp2=nullptr;   // [DOOM] 2.56: a repeated initialization (driver fallback) starts over
     {std::string dir=path;size_t cut=dir.find_last_of('/');if(FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-frame-rate").c_str(),"rb")){float v=0;frame_rate_vote=fscanf(m,"%f",&v)==1 && v>=0 && v<=240?v:0;fclose(m);}
