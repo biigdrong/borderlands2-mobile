@@ -1717,7 +1717,12 @@ static void bl2_apply_direct_touch_look(void) {
         return;
     }
 
-        if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
+    if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
+        static uint64_t last_pc_scan_ms = 0;
+        uint64_t cur_ms = now_ns / 1000000ull;
+        if (cur_ms - last_pc_scan_ms < 250) return; // Never scan GObjObjects more than 4x/sec!
+        last_pc_scan_ms = cur_ms;
+
         g_pc_inst = 0;
         g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
@@ -1725,17 +1730,18 @@ static void bl2_apply_direct_touch_look(void) {
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
-            for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
-                uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
-                if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
-                if (rd64(o + 0x50) != g_pc_cls) continue;
-                // Skip Default__ CDO (its Outer at +0x40 is the package, whereas live PC's Outer is World/Level and has a non-null PlayerCamera at g_cam_off)
-                uint64_t outer = rd64(o + 0x40);
-                if (outer < 0x1000000000ull || outer >= 0x1a00000000ull) continue;
-                if (g_cam_off > 0 && rd64(o + g_cam_off) < 0x1040000000ull) continue;
-                g_pc_inst = o;
-                cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
-                break;
+            if (g_gobj_data >= 0x1000000000ull && g_gobj_num > 0 && g_gobj_num < 500000) {
+                for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
+                    uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
+                    if (o < 0x1000000000ull || o >= 0x1a00000000ull) continue;
+                    if (rd64(o + 0x50) != g_pc_cls) continue;
+                    // Live WillowPlayerController has a valid PlayerCamera pointer at g_cam_off (Default__ CDO has 0)
+                    uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
+                    if (cam < 0x1000000000ull || cam >= 0x1a00000000ull) continue;
+                    g_pc_inst = o;
+                    cheat_log("[bl2-rot] LIVE PlayerController=0x%llx (cam=0x%llx)", (unsigned long long)g_pc_inst, (unsigned long long)cam);
+                    break;
+                }
             }
         }
     }
