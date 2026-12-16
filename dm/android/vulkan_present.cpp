@@ -1408,7 +1408,13 @@ extern "C" int dm_android_vk_initialize(const char *path,char *error,size_t byte
         float priority=1;VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qc.queueFamilyIndex=family;qc.queueCount=1;qc.pQueuePriorities=&priority;
 #ifdef DM_ZEROFG
     VkPhysicalDeviceSynchronization2Features sync2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
-    if (zfg::enabled()) { dext.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME); sync2.synchronization2 = VK_TRUE; sync2.pNext = draw.pNext; draw.pNext = &sync2; }
+    VkPhysicalDeviceTimelineSemaphoreFeatures tsem{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+    if (zfg::enabled()) {
+        dext.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+        dext.push_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
+        sync2.synchronization2 = VK_TRUE; sync2.pNext = draw.pNext; draw.pNext = &sync2;
+        tsem.timelineSemaphore = VK_TRUE; tsem.pNext = draw.pNext; draw.pNext = &tsem;
+    }
 #endif
     VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; dc.pNext=&draw;dc.pEnabledFeatures=&features.features;dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qc;dc.enabledExtensionCount=uint32_t(dext.size());dc.ppEnabledExtensionNames=dext.data();__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[init] vkCreateDevice: %u extensions (issue #3: init steps on disk)",unsigned(dext.size()));if((r=vkCreateDevice(physical,&dc,nullptr,&device)))return fail("vkCreateDevice",r);vkGetDeviceQueue(device,family,0,&queue);__android_log_print(ANDROID_LOG_INFO,"dm-vulkan","[init] device created; surface and swapchain next");
     for(;;){
