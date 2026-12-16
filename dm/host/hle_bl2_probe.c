@@ -1703,7 +1703,7 @@ static void bl2_apply_direct_touch_look(void) {
         // Still update sniper zoom state if ADS is held so release-to-fire triggers accurately
         if (g_bl2_ads_held && g_pc_inst && g_cam_off > 0) {
             uint64_t cam = rd64(g_pc_inst + g_cam_off);
-            if (cam >= 0x108c000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+            if (cam >= 0x1040000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
                 float zfov = 85.0f;
                 for (int off = 0x400; off <= 0x900; off += 4) {
                     float f = *(volatile float *)(uintptr_t)(cam + off);
@@ -1718,6 +1718,11 @@ static void bl2_apply_direct_touch_look(void) {
     }
 
     if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
+        static uint64_t last_pc_scan_ms = 0;
+        uint64_t cur_ms = now_ns / 1000000ull;
+        if (cur_ms - last_pc_scan_ms < 250) return; // Never scan GObjObjects more than 4x/sec!
+        last_pc_scan_ms = cur_ms;
+
         g_pc_inst = 0;
         g_pitch_offs[0] = 0xa4; g_num_pitch = 1;
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
@@ -1725,16 +1730,20 @@ static void bl2_apply_direct_touch_look(void) {
         if (g_gobj_sym) {
             g_gobj_data = rd64(g_gobj_sym);
             g_gobj_num = rd32(g_gobj_sym + 8);
-            for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
-                uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
-                if (o < 0x108c000000ull || o >= 0x1a00000000ull) continue;
-                if (rd64(o + 0x50) != g_pc_cls) continue;
-                if (cheat_name_is(o, "Default__WillowPlayerController")) continue;
-                uint64_t outer = rd64(o + 0x40);
-                if (outer < 0x1000000000ull || outer >= 0x1a00000000ull) continue;
-                g_pc_inst = o;
-                cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
-                break;
+                if (g_gobj_data >= 0x1000000000ull && g_gobj_num > 0 && g_gobj_num < 500000) {
+                uint64_t best_pc = 0;
+                for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
+                    uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
+                    if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
+                    if (rd64(o + 0x50) != g_pc_cls) continue;
+                    uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
+                    if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
+                    if (!best_pc && rd64(o + 0x40) != 0) best_pc = o;
+                }
+                if (best_pc) {
+                    g_pc_inst = best_pc;
+                    cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
+                }
             }
         }
     }
@@ -1744,7 +1753,7 @@ static void bl2_apply_direct_touch_look(void) {
     float live_fov = 85.0f;
     if (g_cam_off > 0) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
-        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+        if (cam >= 0x1040000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
             for (int off = 0x400; off <= 0x900; off += 4) {
                 float f = *(volatile float *)(uintptr_t)(cam + off);
                 if (f >= 5.0f && f < live_fov) {
@@ -1759,18 +1768,20 @@ static void bl2_apply_direct_touch_look(void) {
     int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
     int32_t cur_y = rot[1];
 
-    if (!g_mirrors_done && cur_p != 0 && cur_y != 0) {
+    // Match mirror offsets whenever yaw is non-zero (pitch is often 0 when spawning level!)
+    if (!g_mirrors_done && cur_y != 0) {
         g_mirrors_done = 1;
         for (int off = 0xb0; off <= 0x600; off += 4) {
             int32_t v = *(volatile int32_t *)(uintptr_t)(g_pc_inst + off);
             int32_t vp = (int32_t)(int16_t)(v & 0xFFFF);
-            if (vp == cur_p && g_num_pitch < 8) {
+            if (cur_p != 0 && vp == cur_p && g_num_pitch < 8) {
                 g_pitch_offs[g_num_pitch++] = off;
             } else if (v == cur_y && g_num_yaw < 8) {
                 g_yaw_offs[g_num_yaw++] = off;
             }
         }
     }
+
 
     static double urot_scale = -1.0;
     if (urot_scale < 0.0) {

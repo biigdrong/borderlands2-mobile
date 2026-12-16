@@ -57,6 +57,7 @@ final class Tl2Gear {
         // TL2 mods: their own row in the pause menu (DmActivity.portRows -> Tl2Gear.showMods), not a gear section
         if (!DmActivity.BL2) l.add(GearPages.sharpen());   // [BL2] 锐化已经放进「图形」页，这里不再重复
         l.add(GearPages.fpsLimit(FPS_LIMITS, 60)); l.add(note(R.string.d3_fps_note));
+        if (DmActivity.BL2) l.add(bl2ZeroFg());
         if (a.drivers() != null) { l.add(GearPages.driver(a.drivers())); l.add(note(R.string.d3_driver_note)); }   // [BL2] 系统驱动 / 开源驱动（自己选 ZIP）
         l.add(GearPages.rumble());
         l.add(localPlay());
@@ -761,6 +762,30 @@ final class Tl2Gear {
                .putInt("tl2_mod", GearSettings.picked(mod));
         }
     }
+     // ---- [BL2] ZeroFG Frame Generation (next launch; DM_ZEROFG=0 off, 1 = 2x 30->60 FPS, 2 = 2x 60->120 FPS)
+ static GearSettings.Section bl2ZeroFg() {
+     return new GearSettings.Section() {
+         RadioGroup r;
+         public void build(GearSettings g, LinearLayout box) {
+             g.heading(box, g.when("Frame Generation (ZeroFG)", false));
+             r = g.radios(box, new String[] {
+                 "Off (Native rendering)",
+                 "2x: 30 → 60 FPS (Recommended, low heat)",
+                 "2x: 60 → 120 FPS (Requires 120 Hz)"
+             }, Math.max(0, Math.min(2, g.gamePrefs().getInt("zerofg_mode", 0))), false);
+             g.note(box, "Interpolates intermediate frames on a dedicated Vulkan 1.3 queue. 30 → 60 FPS locks base cadence to 30 FPS for smooth 60 FPS output with low heat.");
+         }
+         public void save(GearSettings g, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
+             game.putInt("zerofg_mode", GearSettings.picked(r));
+         }
+         public void env(GearSettings g) throws ErrnoException {
+             int m = g.gamePrefs().getInt("zerofg_mode", 0);
+             Os.setenv("DM_ZEROFG", String.valueOf(m), true);
+             if (m == 1) Os.setenv("DM_PRESENT_MAX_HZ", "30", true);
+         }
+     };
+ }
+
     // ---- [D3] its touch layout: walking toward a held finger (D3PadView.HERO_* / DEPTH_*, live sliders) and what menu-mode swipes press
     static final class D3Touch implements GearSettings.Section {
         RadioGroup swipe;
