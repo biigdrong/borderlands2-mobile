@@ -262,6 +262,23 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
         String imp = ((SaveTransfer) saves()).applyPending();
         if (imp != null) android.widget.Toast.makeText(this, imp.startsWith("!") ? imp.substring(1) : imp, android.widget.Toast.LENGTH_LONG).show();
     }
+     
+ private static void stripEnvKeys(File envFile, String... keys) {
+     if (!envFile.isFile()) return;
+     try {
+         java.util.List<String> lines = Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8);
+         java.util.List<String> out = new java.util.ArrayList<>(lines.size());
+         boolean changed = false;
+         for (String line : lines) {
+             String t = line.trim();
+             boolean drop = false;
+             for (String k : keys) if (t.startsWith(k + "=")) { drop = true; break; }
+             if (drop) changed = true; else out.add(line);
+         }
+         if (changed) Files.write(envFile.toPath(), out, StandardCharsets.UTF_8);
+     } catch (Exception ignored) {}
+ }
+
     @Override public String gameName() { return DOS2 ? "Divinity: Original Sin 2" : TL2 ? "Torchlight II" : BL2 ? "Borderlands 2" : "Diablo III"; }
     // [D3] the mode row: the Switch operation mode, live (nativeSetOpmode -> hle_oe.c dm_set_opmode, notifications 30 / 31; the widescreen patch
     // covers both window sizes, hle_d3.c), and kept in the gear dialog's "handheld" pref (DM_OPMODE at the next start, as before); docked = the default
@@ -691,28 +708,26 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
     private void startHost() {
         if (bootFailure != 0) { showBootFailure(); return; }
         if (started || importing || !resumed || !ensureFileAccess()) return;
-        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         if (!DOOM && !libraryLoaded && !ensureImported(new File(downloads, "S2X/D2R Mobile/android"))) return;
         if (gameFrame.getParent() == null) setContentView(gameFrame);
-        if (TL2 && !libraryLoaded && tl2ModsState != 2) { if (tl2ModsState == 0) prepareTl2Mods(); return; }   // [TL2] mods first (Tl2Mods)
+        if (TL2 && !libraryLoaded && tl2ModsState != 2) { if (tl2ModsState == 0) prepareTl2Mods(); return; }
         if (!libraryLoaded) {
-            // 与 jni_android.c 选运行目录同一条规则：内部目录有主程序就用内部目录，否则用外部私有目录
-            // Same rule as jni_android.c's choice of runtime directory: internal storage when it has the main module, otherwise external private storage
             File ext = getExternalFilesDir(null), internal = new File(getFilesDir(), "dm");
             File runtime = new File(internal, "out/main.patched.bin").canRead() || ext == null ? internal : new File(ext, "dm");
             try { Os.setenv("DM_DERIVED", new File(runtime, "derived.tsv").getAbsolutePath(), true); } catch (ErrnoException e) { showStartError(getString(R.string.dmAndroidStorage)); return; }
-                     if (DOOM) {
-             applyPendingImport();
-             GearSettings.applyEnv(this);
-             int zfg = doomPrefs().getInt("zerofg_mode", 0);
-             try {
-                 Os.setenv("DM_ZEROFG", String.valueOf(zfg), true);
-                 if (zfg == 1) Os.setenv("DM_PRESENT_MAX_HZ", "30", true);
-             } catch (ErrnoException ignored) {}
-         }
-   // [front] a requested save import first; then every gear section's environment (Tl2Gear)
-            if (DOS2) gpuSafeEnv();   // [DOS2] issue #3: safer GPU settings after the phone restarted during a run
-            if (DOOM) try {   // [DOOM] the app version for boot.log's first lines (jni_android.c log_header)
+            if (DOOM) {
+                applyPendingImport();
+                stripEnvKeys(new File(downloads, DATA_DIR + "/dm/env"), "DM_PRESENT_MAX_HZ", "DM_ZEROFG");
+                GearSettings.applyEnv(this);
+                int zfg = doomPrefs().getInt("zerofg_mode", 0);
+                try {
+                    Os.setenv("DM_ZEROFG", String.valueOf(zfg), true);
+                    if (zfg == 1) Os.setenv("DM_PRESENT_MAX_HZ", "30", true);
+                } catch (ErrnoException ignored) {}
+            }
+            if (DOS2) gpuSafeEnv();
+            if (DOOM) try {
                 android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
                 Os.setenv("DM_APP_VERSION", getPackageName() + " " + pi.versionName + " (" + pi.getLongVersionCode() + ")" + (BuildConfig.DEBUG ? " debug" : ""), true);
             } catch (Exception e) { /* only a log line */ }
@@ -720,6 +735,9 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             catch (UnsatisfiedLinkError error) { crumb("loadLibrary(dm) failed: " + error.getMessage()); showStartError(getString(R.string.dmAndroidLibrary)); return; }
             nativeContext(getApplicationContext());
         }
+
+
+
         if (D3 && d3Pad == null) { d3Pad = new D3PadView(this);   // [D3] touch / gamepad layouts
             // [DOS2] (DOOM 2016 2.45 / ETR anrfix, docs/port-kb APP-01): the pad is drawn on its own surface and thread (PadSurface.java), above the
             // game's surface and below the window; the UI thread then never waits for HWUI / a GPU our Vulkan work occupies (ANR "Input dispatching
