@@ -1693,10 +1693,16 @@ static void bl2_apply_direct_touch_look(void) {
     raw_dy = g_bl2_drain_y;
 
     // Snappy 85% immediate finger response + 15% micro-smoothing (eliminates camera trailing lag)
-    g_smooth_dx = g_smooth_dx * 0.15 + raw_dx * 0.85;
-    g_smooth_dy = g_smooth_dy * 0.15 + raw_dy * 0.85;
-    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
-    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
+     static double s_smooth_w = -1.0;
+ if (s_smooth_w < 0.0) {
+     const char *se = getenv("DM_SWIPE_SMOOTH");
+     double pct = (se && *se) ? atof(se) : 0.0;
+     if (pct < 0.0) pct = 0.0;
+     if (pct > 50.0) pct = 50.0;
+     s_smooth_w = pct / 100.0;
+ }
+ g_smooth_dx = g_smooth_dx * s_smooth_w + raw_dx * (1.0 - s_smooth_w);
+ g_smooth_dy = g_smooth_dy * s_smooth_w + raw_dy * (1.0 - s_smooth_w);
 
     // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown
     if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) {
