@@ -5264,7 +5264,8 @@ bool pipe_memo_valid_m0=false;   // the previous draw's pipeline (pipe_memo_key 
 [[maybe_unused]] static const bool pipe_memo_valid_reg=nbx::reg(nbx::K_pipe_memo_valid,&pipe_memo_valid_m0,"pipe_memo_valid");
 uint64_t pipeline_tick=0;
 #ifdef DM_GAME_BL2
-size_t pipeline_object_limit=8192; // [BL2] 实测工作集超过 4096 种组合，4096 时每帧都在建一条挤一条；8192 消除这种重建
+size_t pipeline_object_limit=65536;
+ // [BL2] 实测工作集超过 4096 种组合，4096 时每帧都在建一条挤一条；8192 消除这种重建
 #else
 size_t pipeline_object_limit=4096; // field scenes exceed 256 live pipelines; eviction+rebuild caused 100ms+ hitches. DM_GFX_PIPE_LIMIT raises it.
 #endif
@@ -5781,7 +5782,7 @@ void pipeline_lookup(PipelineLease &out,const XbgPipelineKey &key,bool cacheable
 if(pipe_stats)pstat_log(out.pipeline);uint64_t dt=timing_clock()-t0;if(dt>=compile_ns)++pipelines_unsaved;++warm::creates;warm::create_ns+=dt;++hud::pipelines;hud::pipeline_ns+=dt;warm::create_max_ns=std::max(warm::create_max_ns,dt);if(cacheable)warm::record(*graphics,key);}
     else{uint64_t t0=timing_clock();VkComputePipelineCreateInfo cc=*compute;if(pipe_stats)cc.flags|=VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;const std::string &shader_key=state.shader[5]->key;pipeguard::begin(shader_key);VkResult made;{gpguard::Lock serial;made=vkCreateComputePipelines(cfg.device,pipeline_cache,1,&cc,nullptr,&out.pipeline);}if(made==VK_INCOMPLETE && out.pipeline)made=VK_SUCCESS;pipeguard::end(shader_key,made==VK_SUCCESS);if(made!=VK_SUCCESS){if(out.pipeline)vkDestroyPipeline(cfg.device,out.pipeline,nullptr);char why[64];snprintf(why,sizeof why,"failed to build (result=%d)",int(made));pipeguard::record(shader_key,why);out.pipeline=VK_NULL_HANDLE;out.transient=true;return;}++pipelines_unsaved;++hud::pipelines;hud::pipeline_ns+=timing_clock()-t0;if(pipe_stats)pstat_log(out.pipeline);}
     if(!cacheable){out.transient=true;return;}
-    {static bool once=false;if(!once){once=true;if(const char*e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=32768){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}}}
+    {static bool once=false;if(!once){once=true;if(const char*e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=65536){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}}}
     if(pipeline_objects.size()==pipeline_object_limit){
         // All prior draws/dispatches waited their fence. This lookup occurs
         // before binding the current pipeline; no retained entry is in flight.
@@ -9914,7 +9915,7 @@ extern "C" int xbg_game_initialize(const xbg_game_config *c,char *error,size_t b
     {const char *e=getenv("DM_GFX_SLOTS");if(e&&*e){int n=atoi(e);if(n>=2 && n<=MAX_SLOTS)slot_count=n;else xbg_logf("NVN slots: DM_GFX_SLOTS=%s 超出 2..%d，保持 %d",e,MAX_SLOTS,slot_count);}
      xbg_logf("NVN slots: 帧槽环 %d 个 (%s)",slot_count,slot_count>2?"CPU/GPU 重叠模式":"原 2 槽行为");}
     // [BL2] 管线缓存上限：BL2 的实际工作集超过 4096 种组合，会持续“建一条挤一条”。调大可消除这种重建。
-    if(const char *e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=32768){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}
+    if(const char *e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=65536){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}
     cfg=*c;xbg_logf("NVN completion_wait enabled=%d legacy_waitall=%d",int(completion_wait_enabled),int(legacy_waitall));vkGetPhysicalDeviceProperties(cfg.physical,&properties);vkGetPhysicalDeviceMemoryProperties(cfg.physical,&memories);{char line[512];int at=snprintf(line,sizeof line,"NVN caps memory types");for(uint32_t i=0;i<memories.memoryTypeCount && at<int(sizeof line)-24;i++)at+=snprintf(line+at,sizeof line-at," %u:%#x/h%u",i,unsigned(memories.memoryTypes[i].propertyFlags),memories.memoryTypes[i].heapIndex);xbg_logf("%s",line);}
     VkPhysicalDeviceProperties2 pp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};pp.pNext=&subgroup;vkGetPhysicalDeviceProperties2(cfg.physical,&pp);
 #ifdef DM_GAME_ETERNAL
