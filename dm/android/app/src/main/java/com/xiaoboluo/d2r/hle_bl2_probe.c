@@ -1744,8 +1744,9 @@ static void bl2_apply_direct_touch_look(void) {
                     uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
                     if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
                     if (rd64(o + 0x50) != g_pc_cls) continue;
-                    uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
-                    if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
+                 uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
+                 if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
+                 if (!best_pc && o != 0x108b000000ull && rd64(o + 0x40) != 0) best_pc = o;
                 }
                 if (best_pc) {
                     g_pc_inst = best_pc;
