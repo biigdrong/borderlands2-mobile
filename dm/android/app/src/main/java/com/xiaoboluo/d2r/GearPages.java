@@ -297,13 +297,41 @@ final class GearPages {
             public void save(GearSettings s, SharedPreferences.Editor game, SharedPreferences.Editor pad) { pad.putFloat("move_dz", DEADZONES[GearSettings.picked(g)]); }
         };
     }
-    static GearSettings.Section fpsCounter() {
+            static GearSettings.Section fpsCounter() {
         return new GearSettings.Section() {
-            CheckBox c;
-            public void build(GearSettings s, LinearLayout box) { c = s.check(box, s.whenKey("gear_fps_counter", true), s.padPrefs().getBoolean("fps", true)); }
-            public void save(GearSettings s, SharedPreferences.Editor game, SharedPreferences.Editor pad) { pad.putBoolean("fps", c.isChecked()); }
+            RadioGroup gFps, gPos;
+            CheckBox cMs, cGpu, cCpu, cWatt, cPct, cTemp;
+            public void build(GearSettings s, LinearLayout box) {
+                SharedPreferences cp = s.padPrefs();
+                boolean fgDefaultOn = s.gamePrefs().getInt("zerofg_mode", 0) > 0;
+                int autoFpsMode = cp.getBoolean("fps", true) ? (fgDefaultOn ? 2 : 1) : 0;
+                int curMode = Math.max(0, Math.min(2, cp.getInt("hud_fps_mode", autoFpsMode)));
+                s.heading(box, s.when("HUD Telemetry Bar (Top One-Line)", true));
+                gFps = s.radios(box, new String[] {"FPS: Off", "Real FPS (e.g. 30FPS)", "Fake / FG FPS (e.g. 60FPS (FG))"}, curMode, false);
+                cMs   = s.check(box, "Show Frame Time (ms)", cp.getBoolean("hud_ms", true));
+                cGpu  = s.check(box, "Show GPU Usage (G0.00)", cp.getBoolean("hud_gpu", true));
+                cCpu  = s.check(box, "Show CPU Usage (C0.00)", cp.getBoolean("hud_cpu", true));
+                cWatt = s.check(box, "Show Battery Power ((0.00W))", cp.getBoolean("hud_watt", true));
+                cPct  = s.check(box, "Show Battery Percentage (0.0%)", cp.getBoolean("hud_pct", true));
+                cTemp = s.check(box, "Show Battery Temp (0.0°C)", cp.getBoolean("hud_temp", true));
+                s.heading(box, s.when("HUD Top Alignment", true));
+                gPos = s.radios(box, new String[] {"Top Left", "Top Middle", "Top Right"}, Math.max(0, Math.min(2, cp.getInt("hud_pos", 1))), true);
+            }
+            public void save(GearSettings s, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
+                int fm = GearSettings.picked(gFps);
+                pad.putInt("hud_fps_mode", fm);
+                pad.putBoolean("fps", fm > 0);
+                pad.putBoolean("hud_ms", cMs.isChecked());
+                pad.putBoolean("hud_gpu", cGpu.isChecked());
+                pad.putBoolean("hud_cpu", cCpu.isChecked());
+                pad.putBoolean("hud_watt", cWatt.isChecked());
+                pad.putBoolean("hud_pct", cPct.isChecked());
+                pad.putBoolean("hud_temp", cTemp.isChecked());
+                pad.putInt("hud_pos", GearSettings.picked(gPos));
+            }
         };
     }
+
     // the menu (settings) button (DoomPadView.GEAR_*): normal / faded, with the faded opacity slider below (1..100 % of the usual alpha; saved and
     // shown on the pad while sliding: the pad is visible behind the dialog)
     static GearSettings.Section gearButton() {
