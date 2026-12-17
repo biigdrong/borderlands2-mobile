@@ -1829,10 +1829,9 @@ static void pe_hook(void *o, void *f, void *p, void *r) {
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
     g_pe_orig(o, f, p, r);
-    if (g_bl2_drain_x != 0.0 || g_bl2_drain_y != 0.0 || g_bl2_ads_held) {
-        bl2_apply_direct_touch_look();
-    }
+    bl2_apply_direct_touch_look();
 }
+
 
 
 // 最小 ARM64 hook：目标前 16 字节搬到跳板（+ ldr x16/br 回 target+16），再在目标写 ldr x16/br 到 hook
