@@ -47,7 +47,8 @@ final class Tl2Gear {
         List<GearSettings.Section> l = new ArrayList<>();
         l.add(startEnv(a));
         if (DmActivity.BL2) l.add(GearSettings.page("Graphics (Restart required)", Bl2Gfx.page()));
-        if (DmActivity.BL2) l.add(GearSettings.page("Cheats", Bl2Cheat.page()));
+        
+		if (DmActivity.BL2) l.add(GearSettings.page("Cheats", Bl2Cheat.page()));
         l.add(GearPages.gameLanguage(DmActivity.D3_LANG_CODES, DmActivity.D3_LANG_LABELS, true));
         l.add(note(R.string.d3_game_lang_note));
         l.add(mode);
@@ -58,6 +59,8 @@ final class Tl2Gear {
         if (!DmActivity.BL2) l.add(GearPages.sharpen());   // [BL2] 锐化已经放进「图形」页，这里不再重复
         l.add(GearPages.fpsLimit(FPS_LIMITS, 60)); l.add(note(R.string.d3_fps_note));
         if (DmActivity.BL2) l.add(bl2ZeroFg());
+		if (DmActivity.BL2) l.add(bl2ZeroFgLatency());
+        if (DmActivity.BL2) l.add(bl2SwipeSmooth());
         if (a.drivers() != null) { l.add(GearPages.driver(a.drivers())); l.add(note(R.string.d3_driver_note)); }   // [BL2] 系统驱动 / 开源驱动（自己选 ZIP）
         l.add(GearPages.rumble());
         l.add(localPlay());
@@ -765,7 +768,7 @@ final class Tl2Gear {
      // ---- [BL2] ZeroFG Frame Generation (next launch; DM_ZEROFG=0 off, 1 = 2x 30->60 FPS, 2 = 2x 60->120 FPS)
  static GearSettings.Section bl2ZeroFg() {
      return new GearSettings.Section() {
-         RadioGroup r;
+         RadioGroup r;                  
          public void build(GearSettings g, LinearLayout box) {
              g.heading(box, g.when("Frame Generation (ZeroFG)", false));
              r = g.radios(box, new String[] {
@@ -778,10 +781,69 @@ final class Tl2Gear {
          public void save(GearSettings g, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
              game.putInt("zerofg_mode", GearSettings.picked(r));
          }
-         public void env(GearSettings g) throws ErrnoException {
+                  public void env(GearSettings g) throws ErrnoException {
              int m = g.gamePrefs().getInt("zerofg_mode", 0);
              Os.setenv("DM_ZEROFG", String.valueOf(m), true);
              if (m == 1) Os.setenv("DM_PRESENT_MAX_HZ", "30", true);
+         }
+     };
+ }
+
+ // ---- [BL2] ZeroFG Input Latency Mode (0 = Ultra-Low Latency MAILBOX + 1-slot queue, 1 = Balanced, 2 = Smooth FIFO)
+ static GearSettings.Section bl2ZeroFgLatency() {
+     return new GearSettings.Section() {
+         android.widget.SeekBar sb;
+         final String[] names = {"0: Ultra-Low Latency (MAILBOX + 1-slot)", "1: Balanced (MAILBOX + 2-slot)", "2: Smooth Pacing (FIFO)"};
+         public void build(GearSettings g, LinearLayout box) {
+             g.heading(box, g.when("ZeroFG Input Latency", false));
+             int cur = Math.max(0, Math.min(2, g.gamePrefs().getInt("zerofg_latency", 0)));
+             TextView val = g.note(box, names[cur]);
+             sb = new android.widget.SeekBar(g.a);
+             sb.setMax(2); sb.setProgress(cur);
+             sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                 public void onProgressChanged(android.widget.SeekBar s, int p, boolean u) { val.setText(names[p]); }
+                 public void onStartTrackingTouch(android.widget.SeekBar s) {}
+                 public void onStopTrackingTouch(android.widget.SeekBar s) {}
+             });
+             box.addView(sb);
+             g.note(box, "Lower values cut ZeroFG input lag by switching to MAILBOX presentation and flushing GPU draw chunks faster.");
+         }
+         public void save(GearSettings g, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
+             game.putInt("zerofg_latency", sb.getProgress());
+         }
+         public void env(GearSettings g) throws ErrnoException {
+             int lv = Math.max(0, Math.min(2, g.gamePrefs().getInt("zerofg_latency", 0)));
+             if (lv == 0) { Os.setenv("DM_VK_PRESENT", "mailbox", true); Os.setenv("DM_GFX_SLOTS", "1", true); Os.setenv("DM_GFX_MID_CHUNK_US", "500", true); }
+             else if (lv == 1) { Os.setenv("DM_VK_PRESENT", "mailbox", true); Os.setenv("DM_GFX_SLOTS", "2", true); Os.setenv("DM_GFX_MID_CHUNK_US", "1000", true); }
+             else { Os.setenv("DM_VK_PRESENT", "fifo", true); Os.setenv("DM_GFX_SLOTS", "2", true); }
+         }
+     };
+ }
+
+ // ---- [BL2] Touch Camera Smoothing (0% = raw 1:1 instant response, 15% = default, up to 50%)
+ static GearSettings.Section bl2SwipeSmooth() {
+     return new GearSettings.Section() {
+         android.widget.SeekBar sb;
+         public void build(GearSettings g, LinearLayout box) {
+             g.heading(box, g.when("Touch Camera Smoothing", false));
+             int cur = Math.max(0, Math.min(50, g.gamePrefs().getInt("swipe_smooth_pct", 0)));
+             TextView val = g.note(box, cur == 0 ? "0% (Raw 1:1 — lowest input lag)" : cur + "%");
+             sb = new android.widget.SeekBar(g.a);
+             sb.setMax(50); sb.setProgress(cur);
+             sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                 public void onProgressChanged(android.widget.SeekBar s, int p, boolean u) { val.setText(p == 0 ? "0% (Raw 1:1 — lowest input lag)" : p + "%"); }
+                 public void onStartTrackingTouch(android.widget.SeekBar s) {}
+                 public void onStopTrackingTouch(android.widget.SeekBar s) {}
+             });
+             box.addView(sb);
+             g.note(box, "0% gives instant raw 1:1 camera response (best for ZeroFG); 15% smooths small finger jitter.");
+         }
+         public void save(GearSettings g, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
+             game.putInt("swipe_smooth_pct", sb.getProgress());
+         }
+         public void env(GearSettings g) throws ErrnoException {
+             int pct = Math.max(0, Math.min(50, g.gamePrefs().getInt("swipe_smooth_pct", 0)));
+             Os.setenv("DM_SWIPE_SMOOTH", String.valueOf(pct), true);
          }
      };
  }
