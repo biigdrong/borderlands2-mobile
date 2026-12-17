@@ -1707,9 +1707,9 @@ static void bl2_apply_direct_touch_look(void) {
                 __atomic_store_n(&g_is_sniper_zoom, 0, __ATOMIC_RELAXED);
             return;
         }
-        if (g_pc_inst >= 0x1040000000ull && g_pc_inst < 0x1a00000000ull && g_cam_off > 0) {
+        if (g_pc_inst >= 0x1000000000ull && g_pc_inst < 0x1a00000000ull && g_cam_off > 0) {
             uint64_t cam = *(volatile uint64_t *)(uintptr_t)(g_pc_inst + g_cam_off);
-            if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
+            if (cam >= 0x1000000000ull && cam < 0x1a00000000ull) {
                 float zfov = 85.0f;
                 for (int off = 0x400; off <= 0x900; off += 4) {
                     float f = *(volatile float *)(uintptr_t)(cam + off);
@@ -1721,7 +1721,7 @@ static void bl2_apply_direct_touch_look(void) {
         return;
     }
 
-    int pc_valid = (g_pc_inst >= 0x1040000000ull && g_pc_inst < 0x1a00000000ull &&
+    int pc_valid = (g_pc_inst >= 0x1000000000ull && g_pc_inst < 0x1a00000000ull &&
                     g_pc_inst != 0x108b000000ull &&
                     *(volatile uint64_t *)(uintptr_t)(g_pc_inst + 0x50) == g_pc_cls);
     if (!pc_valid) {
@@ -1741,10 +1741,10 @@ static void bl2_apply_direct_touch_look(void) {
                 uint64_t *arr = (uint64_t *)(uintptr_t)data;
                 for (int32_t i = num - 1; i >= 0; i--) {
                     uint64_t o = arr[i];
-                    if (o < 0x1040000000ull || o >= 0x1a00000000ull || o == 0x108b000000ull) continue;
+                    if (o < 0x1000000000ull || o >= 0x1a00000000ull || o == 0x108b000000ull) continue;
                     if (*(volatile uint64_t *)(uintptr_t)(o + 0x50) != g_pc_cls) continue;
                     uint64_t cam = (g_cam_off > 0) ? *(volatile uint64_t *)(uintptr_t)(o + g_cam_off) : 0;
-                    if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
+                    if (cam >= 0x1000000000ull && cam < 0x1a00000000ull) {
                         g_pc_inst = o;
                         cheat_log("[bl2-rot] LIVE PlayerController=0x%llx (cam=0x%llx)",
                                   (unsigned long long)g_pc_inst, (unsigned long long)cam);
@@ -1759,7 +1759,7 @@ static void bl2_apply_direct_touch_look(void) {
     float live_fov = 85.0f;
     if (g_cam_off > 0) {
         uint64_t cam = *(volatile uint64_t *)(uintptr_t)(g_pc_inst + g_cam_off);
-        if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
+        if (cam >= 0x1000000000ull && cam < 0x1a00000000ull) {
             for (int off = 0x400; off <= 0x900; off += 4) {
                 float f = *(volatile float *)(uintptr_t)(cam + off);
                 if (f >= 5.0f && f < live_fov) live_fov = f;
