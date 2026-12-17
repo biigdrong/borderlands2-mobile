@@ -811,12 +811,20 @@ final class Tl2Gear {
          public void save(GearSettings g, SharedPreferences.Editor game, SharedPreferences.Editor pad) {
              game.putInt("zerofg_latency", sb.getProgress());
          }
-         public void env(GearSettings g) throws ErrnoException {
-             int lv = Math.max(0, Math.min(2, g.gamePrefs().getInt("zerofg_latency", 0)));
-             if (lv == 0) { Os.setenv("DM_VK_PRESENT", "mailbox", true); Os.setenv("DM_GFX_SLOTS", "1", true); Os.setenv("DM_GFX_MID_CHUNK_US", "500", true); }
-             else if (lv == 1) { Os.setenv("DM_VK_PRESENT", "mailbox", true); Os.setenv("DM_GFX_SLOTS", "2", true); Os.setenv("DM_GFX_MID_CHUNK_US", "1000", true); }
-             else { Os.setenv("DM_VK_PRESENT", "fifo", true); Os.setenv("DM_GFX_SLOTS", "2", true); }
-         }
+               public void env(GearSettings g) throws ErrnoException {
+          int lv = Math.max(0, Math.min(2, g.gamePrefs().getInt("zerofg_latency", 0)));
+          int zfg = g.gamePrefs().getInt("zerofg_mode", 0);
+          if (lv == 0) {
+              Os.setenv("DM_VK_PRESENT", "mailbox", true);
+              if (zfg > 0) Os.setenv("DM_GFX_MID_CHUNK_US", "500", true);
+          } else if (lv == 1) {
+              Os.setenv("DM_VK_PRESENT", "mailbox", true);
+              if (zfg > 0) Os.setenv("DM_GFX_MID_CHUNK_US", "1000", true);
+          } else {
+              Os.setenv("DM_VK_PRESENT", "fifo", true);
+          }
+      }
+
      };
  }
 

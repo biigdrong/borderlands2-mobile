@@ -818,7 +818,6 @@ if (autoAdsFire) {
     }
     float nx = Math.max(0f, Math.min(1f, (x - offX) / picW));
     float ny = Math.max(0f, Math.min(1f, y / H));
-    try { DmActivity.nativeBl2Mouse(nx, ny, down); } catch (Throwable ignored) {}
 }
 
     private void touch(MotionEvent e) {
