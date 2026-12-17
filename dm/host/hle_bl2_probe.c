@@ -1707,13 +1707,13 @@ static void bl2_apply_direct_touch_look(void) {
                 __atomic_store_n(&g_is_sniper_zoom, 0, __ATOMIC_RELAXED);
             return;
         }
-        if (g_pc_inst >= 0x108c000000ull && g_pc_inst < 0x1a00000000ull && g_cam_off > 0) {
-            uint64_t cam = *(volatile uint64_t *)(uintptr_t)(g_pc_inst + g_cam_off);
-            if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
+        if (g_pc_inst >= 0x1040000000ull && g_pc_inst < 0x1a00000000ull && g_cam_off > 0) {
+            uint64_t cam = rd64(g_pc_inst + g_cam_off);
+            if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
                 float zfov = 85.0f;
                 for (int off = 0x400; off <= 0x900; off += 4) {
-                    float f = *(volatile float *)(uintptr_t)(cam + off);
-                    if (f >= 5.0f && f < zfov) zfov = f;
+                    float f = 0.0f;
+                    if (safe_read(cam + off, &f, 4) && f >= 5.0f && f < zfov) zfov = f;
                 }
                 __atomic_store_n(&g_is_sniper_zoom, (zfov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
             }
@@ -1721,8 +1721,8 @@ static void bl2_apply_direct_touch_look(void) {
         return;
     }
 
-    int pc_valid = (g_pc_inst >= 0x108c000000ull && g_pc_inst < 0x1a00000000ull &&
-                    *(volatile uint64_t *)(uintptr_t)(g_pc_inst + 0x50) == g_pc_cls);
+    int pc_valid = (g_pc_inst >= 0x1040000000ull && g_pc_inst < 0x1a00000000ull &&
+                    rd64(g_pc_inst + 0x50) == g_pc_cls);
     if (!pc_valid) {
         static uint64_t last_pc_scan_ms = 0;
         uint64_t cur_ms = now_ns / 1000000ull;
@@ -1734,22 +1734,23 @@ static void bl2_apply_direct_touch_look(void) {
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
         g_mirrors_done  = 0;
         if (g_gobj_sym) {
-            uint64_t data = *(volatile uint64_t *)(uintptr_t)g_gobj_sym;
-            int32_t num   = *(volatile int32_t *)(uintptr_t)(g_gobj_sym + 8);
+            uint64_t data = rd64(g_gobj_sym);
+            int32_t num   = rd32(g_gobj_sym + 8);
             if (data >= 0x1000000000ull && num > 0 && num < 500000) {
-                uint64_t *arr = (uint64_t *)(uintptr_t)data;
-                for (int32_t i = num - 1; i >= 0; i--) {
-                    uint64_t o = arr[i];
-                    // Never lock onto static CDOs (0x108b000000..0x108bffffff) and require live PlayerCamera
-                    if (o < 0x108c000000ull || o >= 0x1a00000000ull) continue;
-                    if (*(volatile uint64_t *)(uintptr_t)(o + 0x50) != g_pc_cls) continue;
-                    uint64_t cam = (g_cam_off > 0) ? *(volatile uint64_t *)(uintptr_t)(o + g_cam_off) : 0;
-                    if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
-                        g_pc_inst = o;
-                        cheat_log("[bl2-rot] LIVE PlayerController=0x%llx (cam=0x%llx)",
-                                  (unsigned long long)g_pc_inst, (unsigned long long)cam);
-                        break;
-                    }
+                g_gobj_data = data;
+                g_gobj_num  = num;
+                uint64_t best_pc = 0;
+                for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
+                    uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
+                    if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
+                    if (rd64(o + 0x50) != g_pc_cls) continue;
+                 uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
+                 if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
+                 if (!best_pc && o != 0x108b000000ull && rd64(o + 0x40) != 0) best_pc = o;
+                }
+                if (best_pc) {
+                    g_pc_inst = best_pc;
+                    cheat_log("[bl2-rot] LIVE PlayerController=0x%llx", (unsigned long long)g_pc_inst);
                 }
             }
         }
@@ -1758,15 +1759,16 @@ static void bl2_apply_direct_touch_look(void) {
 
     float live_fov = 85.0f;
     if (g_cam_off > 0) {
-        uint64_t cam = *(volatile uint64_t *)(uintptr_t)(g_pc_inst + g_cam_off);
-        if (cam >= 0x108c000000ull && cam < 0x1a00000000ull) {
+        uint64_t cam = rd64(g_pc_inst + g_cam_off);
+        if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
             for (int off = 0x400; off <= 0x900; off += 4) {
-                float f = *(volatile float *)(uintptr_t)(cam + off);
-                if (f >= 5.0f && f < live_fov) live_fov = f;
+                float f = 0.0f;
+                if (safe_read(cam + off, &f, 4) && f >= 5.0f && f < live_fov) live_fov = f;
             }
         }
     }
     __atomic_store_n(&g_is_sniper_zoom, (live_fov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
+
 
 
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
@@ -1829,10 +1831,9 @@ static void pe_hook(void *o, void *f, void *p, void *r) {
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
     g_pe_orig(o, f, p, r);
-    if (g_bl2_drain_x != 0.0 || g_bl2_drain_y != 0.0 || g_bl2_ads_held) {
-        bl2_apply_direct_touch_look();
-    }
+    bl2_apply_direct_touch_look();
 }
+
 
 
 // 最小 ARM64 hook：目标前 16 字节搬到跳板（+ ldr x16/br 回 target+16），再在目标写 ldr x16/br 到 hook
