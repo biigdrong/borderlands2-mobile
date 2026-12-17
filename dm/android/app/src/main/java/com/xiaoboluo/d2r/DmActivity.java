@@ -718,7 +718,7 @@ public class DmActivity extends Activity implements SurfaceHolder.Callback, Disp
             try { Os.setenv("DM_DERIVED", new File(runtime, "derived.tsv").getAbsolutePath(), true); } catch (ErrnoException e) { showStartError(getString(R.string.dmAndroidStorage)); return; }
             if (DOOM) {
                 applyPendingImport();
-                stripEnvKeys(new File(downloads, DATA_DIR + "/dm/env"), "DM_PRESENT_MAX_HZ", "DM_ZEROFG", "DM_VK_PRESENT", "DM_GFX_MID_CHUNK_US", "DM_SWIPE_SMOOTH");
+                stripEnvKeys(new File(downloads, DATA_DIR + "/dm/env"), "DM_PRESENT_MAX_HZ", "DM_ZEROFG", "DM_VK_PRESENT", "DM_GFX_SLOTS", "DM_GFX_MID_CHUNK_US", "DM_SWIPE_SMOOTH");
                 GearSettings.applyEnv(this);
                 int zfg = doomPrefs().getInt("zerofg_mode", 0);
                 try {
