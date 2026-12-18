@@ -8102,11 +8102,9 @@ bool first_draw_covers(const Pass &p,int prim,int first,int count,const p_draw_i
 bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att,const VkPipelineDepthStencilStateCreateInfo &ds){
     if(!warm::async_on || capture.active)return false;
     if(warm::async_mode>=2){
-    if(ds.depthWriteEnable && !ds.depthTestEnable)return false;
-    if(!ds.depthWriteEnable && att.size()==1 && !att[0].blendEnable)return false;
+    if(!ds.depthTestEnable)return false;
     return true;
 }
-
     if((state.count_samples && samples_report_seen) || nrocc::in_pair() || ds.depthWriteEnable)return false;
     if(ds.stencilTestEnable && (ds.front.writeMask || ds.back.writeMask))return false;
     bool writes=false;for(auto &a:att)if(a.colorWriteMask){if(!a.blendEnable || a.dstColorBlendFactor==VK_BLEND_FACTOR_ZERO)return false;writes=true;}
