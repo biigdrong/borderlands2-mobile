@@ -4835,7 +4835,35 @@ uint64_t crc(const uint8_t *b,size_t n){static uint32_t t[256];static std::once_
     uint32_t c=0xffffffffu;for(size_t i=0;i<n;i++)c=t[(c^b[i])&0xff]^(c>>8);return c^0xffffffffu;}   // zlib CRC-32 (xgs_pack.py)
 void open_once(){
     std::lock_guard<std::mutex> l(mu);if(mode>=0)return;const char *e=getenv("DM_GFX_SHADER_PACK");mode=e && *e?atoi(e):1;if(mode<0 || mode>2)mode=1;if(!mode || !cfg.shader_directory)return;
-    const std::string path=std::string(cfg.shader_directory)+"/shaders.xgspack";const uint64_t t0=timing_clock();int f=::open(path.c_str(),O_RDONLY|O_CLOEXEC);if(f<0){xbg_logf("NVN shader pack %s: none (bundles read one file each)",path.c_str());return;}
+    const std::string path=std::string(cfg.shader_directory)+"/shaders.xgspack";const uint64_t t0=timing_clock(); int f=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+ if(f<0){
+     DIR *d=opendir(cfg.shader_directory);std::vector<std::string> keys;
+     if(d){while(dirent *de=readdir(d)){std::string n=de->d_name;if(n.size()>4 && n.size()-4<32 && !n.compare(n.size()-4,4,".xgs"))keys.push_back(n.substr(0,n.size()-4));}closedir(d);}
+     if(keys.size()>=64){
+         std::sort(keys.begin(),keys.end());
+         std::string tmp=path+".tmp";FILE *out=fopen(tmp.c_str(),"wb");
+         if(out){
+             uint64_t off=(16+keys.size()*sizeof(Ent)+15)&~15ull;
+             std::vector<Ent> widx(keys.size());uint32_t hdr[4]={0x50534758u,1u,uint32_t(keys.size()),0u};
+             fwrite(hdr,4,4,out);fwrite(widx.data(),sizeof(Ent),widx.size(),out);
+             std::vector<uint8_t> buf;
+             for(size_t i=0;i<keys.size();i++){
+                 FILE *in=fopen((std::string(cfg.shader_directory)+"/"+keys[i]+".xgs").c_str(),"rb");
+                 if(!in)continue;fseek(in,0,SEEK_END);long sz=ftell(in);rewind(in);
+                 if(sz<=0 || sz>16*1024*1024){fclose(in);continue;}
+                 buf.resize(size_t(sz));if(fread(buf.data(),1,buf.size(),in)!=buf.size()){fclose(in);continue;}fclose(in);
+                 while(uint64_t(ftell(out))<off)fputc(0,out);
+                 memset(widx[i].key,0,32);memcpy(widx[i].key,keys[i].data(),keys[i].size());
+                 widx[i].off=off;widx[i].size=uint32_t(buf.size());widx[i].pad=0;widx[i].hash=crc(buf.data(),buf.size());
+                 fwrite(buf.data(),1,buf.size(),out);off=(off+buf.size()+15)&~15ull;
+             }
+             fseek(out,16,SEEK_SET);fwrite(widx.data(),sizeof(Ent),widx.size(),out);
+             fclose(out);rename(tmp.c_str(),path.c_str());
+             f=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+         }
+     }
+     if(f<0){xbg_logf("NVN shader pack %s: none (bundles read one file each)",path.c_str());return;}
+ }
     struct stat st{};uint32_t h[4]={};bool ok=!fstat(f,&st) && pread(f,h,16,0)==16 && h[0]==0x50534758u && h[1]==1u && h[2]<(1u<<22);
     std::vector<Ent> v;if(ok){v.resize(h[2]);ok=pread(f,v.data(),v.size()*sizeof(Ent),16)==ssize_t(v.size()*sizeof(Ent));}
     for(size_t i=0;ok && i<v.size();i++){ok=v[i].key[31]==0 && v[i].off>=16+v.size()*sizeof(Ent) && v[i].off+v[i].size<=uint64_t(st.st_size) && (!i || strcmp(v[i-1].key,v[i].key)<0);}
@@ -5362,8 +5390,11 @@ void record(const VkGraphicsPipelineCreateInfo &ci,const XbgPipelineKey &key){
     put(0x57504c58);put(uint32_t(keys.size()));for(auto &k:keys){put(uint32_t(k.size()));pending.insert(pending.end(),k.begin(),k.end());}
     put(key.count);pending.insert(pending.end(),bytes.begin(),bytes.end());
 }
-void flush(){if(pseed::mode)pseed::merge(pending);   // [DOS2] NR-31: the seed records built so far go into this device's list
-    if(pending.empty()){if(pseed::mode)pseed::mark();return;}FILE *f=fopen(list_path().c_str(),"ab");if(!f)return;bool ok=fwrite(pending.data(),1,pending.size(),f)==pending.size();ok=fclose(f)==0&&ok;if(ok){pending.clear();if(pseed::mode)pseed::mark();}}
+void flush(){if(pseed::mode)pseed::merge(pending);
+    if(pending.empty()){if(pseed::mode)pseed::mark();return;}
+    struct stat st{};if(stat(list_path().c_str(),&st)==0 && st.st_size>(2l<<20)){pending.clear();return;}
+    FILE *f=fopen(list_path().c_str(),"ab");if(!f)return;bool ok=fwrite(pending.data(),1,pending.size(),f)==pending.size();ok=fclose(f)==0&&ok;if(ok){pending.clear();if(pseed::mode)pseed::mark();}}
+
 // gfx-shader-reuse：预热改写好的 SPIR-V，按着色器键留到 load_shader 取走（取走即删）；没用到的随 shutdown 释放。
 // gfx-shader-reuse: SPIR-V the warm-up rewrote, kept by shader key until load_shader takes it (taking removes it); unused entries
 // are freed at shutdown.
@@ -5536,7 +5567,8 @@ void worker(){
 // record the warm-up list keeps; a later frame takes it ready-made (take). The effect then appears a few frames late
 // the first time, instead of the frame waiting 22-50 ms for the driver (OnePlus 13, new spell effects). Off unless the
 // host asks (DM_GFX_ASYNC_PIPELINES; marker gfx-async-pipelines 1 / 0).
-bool async_on=false;std::deque<Rec> async_q;std::unordered_set<std::string> async_pending,async_failed;std::condition_variable async_cv;std::thread async_thread;
+int async_mode=0;bool async_on=false;
+std::deque<Rec> async_q;std::unordered_set<std::string> async_pending,async_failed;std::condition_variable async_cv;std::thread async_thread;
 std::atomic<uint64_t> async_built{0},async_skips{0};
 void async_worker(){
     setpriority(PRIO_PROCESS,0,5);
@@ -5547,8 +5579,8 @@ void async_worker(){
 // Queue the build of this draw's pipeline (once); false when the caller should build it now: a module without a bundle key,
 // a record that failed to build in the background before, or the warm-up threads stopped.
 bool async_request(const VkGraphicsPipelineCreateInfo &ci,const XbgPipelineKey &key,const std::string &bytes){
-    {std::lock_guard<std::mutex> l(mu);if(async_pending.count(bytes))return true;if(stop.load() || async_failed.count(bytes))return false;Rec r;
-        for(uint32_t i=0;i<ci.stageCount;i++){auto it=ids.find(ci.pStages[i].module);if(it==ids.end())return false;r.keys.push_back(id_keys[it->second]);}
+    {std::lock_guard<std::mutex> l(mu);if(async_pending.count(bytes))return true;if(stop.load() || async_failed.count(bytes) || async_q.size()>=64)return false;
+if(ready.size()>=1024){for(auto it=ready.begin();it!=ready.end() && ready.size()>=512;){vkDestroyPipeline(cfg.device,it->second,nullptr);it=ready.erase(it);}}Rec r;for(uint32_t i=0;i<ci.stageCount;i++){auto it=ids.find(ci.pStages[i].module);if(it==ids.end())return false;r.keys.push_back(id_keys[it->second]);}
         r.words.assign(key.words,key.words+key.count);async_pending.insert(bytes);async_q.push_back(std::move(r));}
     if(!async_thread.joinable())async_thread=std::thread(async_worker);
     async_cv.notify_one();record(ci,key);return true;
@@ -8069,13 +8101,24 @@ bool first_draw_covers(const Pass &p,int prim,int first,int count,const p_draw_i
 // stage, no capture running, and no samples counted once the game has recorded a samples-passed report. D2R counts samples
 // for every draw after its first counter reset but never reports them, so counting alone excluded every draw (fc46144).
 bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att,const VkPipelineDepthStencilStateCreateInfo &ds){
-    if(!warm::async_on || (state.count_samples && samples_report_seen) || nrocc::in_pair() || capture.active || ds.depthWriteEnable)return false;
+    if(!warm::async_on || capture.active)return false;
+    if(warm::async_mode>=2){
+    if(!ds.depthTestEnable)return false;
+    if(!ds.depthWriteEnable && !att.empty() && att[0].blendEnable){
+        for(int st=0;st<5;st++)for(int s=0;s<32;s++)if(uint64_t h=state.tex[st][s]){int id=int(h&0xfffff);if(id){auto &tab=texture_pool_cache?*texture_pool_cache:legacy_textures;auto f=tab.find(id);if(f!=tab.end() && f->second.texture.d.format==0x35)return false;}}
+    }
+    return true;
+}
+
+    if((state.count_samples && samples_report_seen) || nrocc::in_pair() || ds.depthWriteEnable)return false;
     if(ds.stencilTestEnable && (ds.front.writeMask || ds.back.writeMask))return false;
     bool writes=false;for(auto &a:att)if(a.colorWriteMask){if(!a.blendEnable || a.dstColorBlendFactor==VK_BLEND_FACTOR_ZERO)return false;writes=true;}
     if(!writes)return false;
     for(unsigned i=0;i<5;i++)if(state.shader[i]){if(!state.shader[i]->storage_writes.empty())return false;for(auto &b:state.shader[i]->bindings)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)return false;}
     return true;
 }
+
+    
 // 盖满整个界面矩形的无贴图块（同 nvn_mtl.m ui_cover_all）：顶点 4 个 × 20 字节，投影后正好铺满界面矩形
 // An untextured quad covering the whole UI rectangle (as nvn_mtl.m ui_cover_all): 4 vertices × 20 bytes that, after projection, exactly fill the UI rectangle
 bool ui_cover_all(double hf){
@@ -10091,10 +10134,9 @@ extern "C" int xbg_game_initialize(const xbg_game_config *c,char *error,size_t b
      {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-sync-cache-save").c_str(),"rb");sync_cache_save=false;if(m){sync_cache_save=fgetc(m)=='1';fclose(m);}}
      {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-xview-guard").c_str(),"rb");xview_guard=false;if(m){xview_guard=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_XVIEW_GUARD"))xview_guard=atoi(e)!=0;
       xbg_logf("NVN readback buffers the other slot reads are written by the GPU=%d (marker gfx-xview-guard)",int(xview_guard));}
-     {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-upload-prologue").c_str(),"rb");upload_prologue=false;if(m){upload_prologue=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_UPLOAD_PROLOGUE"))upload_prologue=atoi(e)!=0;
-      xbg_logf("NVN whole uploads of images not yet used in a submission go ahead of it=%d (marker gfx-upload-prologue)",int(upload_prologue));}
-     {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-async-pipelines").c_str(),"rb");warm::async_on=false;if(m){warm::async_on=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_ASYNC_PIPELINES"))warm::async_on=atoi(e)!=0;
-      xbg_logf("NVN background builds for skippable draws=%d (marker gfx-async-pipelines)",int(warm::async_on));}
+          {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-async-pipelines").c_str(),"rb");warm::async_mode=0;warm::async_on=false;if(m){int c=fgetc(m);warm::async_mode=c=='2'?2:c!='0'?1:0;warm::async_on=warm::async_mode>0;fclose(m);}else if(const char *e=getenv("DM_GFX_ASYNC_PIPELINES")){warm::async_mode=atoi(e);warm::async_on=warm::async_mode>0;}
+      if(warm::async_mode>=2)draw_reads_on=true;
+      xbg_logf("NVN background builds for skippable draws=%d (marker gfx-async-pipelines)",warm::async_mode);}
      {uint32_t n=0;vkEnumerateDeviceExtensionProperties(cfg.physical,nullptr,&n,nullptr);std::vector<VkExtensionProperties> ext(n);vkEnumerateDeviceExtensionProperties(cfg.physical,nullptr,&n,ext.data());
       std::string list;for(auto &e:ext){list+=e.extensionName;list+=' ';}
       format_feature_flags2=properties.apiVersion>=VK_API_VERSION_1_3;for(auto &e:ext)if(!strcmp(e.extensionName,VK_KHR_FORMAT_FEATURE_FLAGS_2_EXTENSION_NAME))format_feature_flags2=true;

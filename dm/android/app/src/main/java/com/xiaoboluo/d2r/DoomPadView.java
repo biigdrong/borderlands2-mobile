@@ -255,12 +255,154 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     private boolean controllerMode;
     private int gearMode = GEAR_NORMAL, gearAlpha = GEAR_ALPHA_DEFAULT;
     // Frame counter (gear dialog): fps, mean / max frame time and GPU time of the last 0.5 s, redrawn twice a second.
-    private boolean showFps; private final float[] fstats = new float[4];
-    private final Runnable fpsTick = new Runnable() { public void run() { if (!showFps) return; synchronized (lock) { try { DmActivity.nativeFrameStats(fstats); } catch (UnsatisfiedLinkError e) { fstats[0] = 0; } } redraw(); postDelayed(this, 500); } };
-    // The top-left rounded screen corner and the cutout inset (Android 12+, from WindowInsets), so the FPS counter starts where the top of
-    // its glyphs clears the corner arc (Poco F8 Ultra: a bigger radius than the Mi 14 Ultra cut off the start of the line; diablo3-port #1,
-    // D3PadView 5941060). Android 10 / 11: 18 dp, as before (also the minimum).
-    private float cornerCx, cornerCy, cornerR, safeLeft;
+            // HUD Telemetry Bar (FPS Real/Fake(FG), ms, GPU G0.00, CPU C0.00, Battery Watts/Pct/Temp, Top Left/Middle/Right, 10dp + 50% bg)
+    private boolean showFps, hudMs, hudGpu, hudCpu, hudWatt, hudPct, hudTemp;
+    private int hudFpsMode = 2, hudPos = 0; // hudFpsMode: 0=off, 1=real, 2=fake(FG); hudPos: 0=left, 1=middle, 2=right
+    private final float[] fstats = new float[4];
+    private float hudGpuVal = -1f, hudCpuVal = -1f, hudWattVal = -1f, hudPctVal = -1f, hudTempVal = -1f;
+    private long prevProcCpuMs = -1L, prevWallMs = -1L;
+
+    private boolean anyHudOn() {
+        return hudFpsMode > 0 || hudMs || hudGpu || hudCpu || hudWatt || hudPct || hudTemp;
+    }
+     private boolean isZeroFgActive() {
+     if (!DmActivity.BL2) return false;
+     try {
+         return getContext().getSharedPreferences("doom_graphics", Context.MODE_PRIVATE).getInt("zerofg_mode", 0) > 0;
+     } catch (Throwable ignored) { return false; }
+ }
+    private void sampleTelemetry() {
+        if (hudGpu) {
+            float g = -1f;
+            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/sys/class/kgsl/kgsl-3d0/gpubusy"))) {
+                String line = br.readLine();
+                if (line != null) {
+                    String[] p = line.trim().split("\\s+");
+                    if (p.length >= 2) {
+                        long busy = Long.parseLong(p[0]), total = Long.parseLong(p[1]);
+                        if (total > 0) g = Math.max(0f, Math.min(1f, (float) busy / (float) total));
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (g < 0f && fstats[0] > 0f && fstats[3] >= 0f) {
+                float budgetMs = 1000f / fstats[0];
+                g = Math.max(0f, Math.min(1f, fstats[3] / budgetMs));
+            }
+            if (g >= 0f) hudGpuVal = g;
+        }
+        if (hudCpu) {
+            long nowWall = SystemClock.elapsedRealtime();
+            long nowCpu = android.os.Process.getElapsedCpuTime();
+            if (prevWallMs >= 0L && nowWall > prevWallMs) {
+                long dWall = nowWall - prevWallMs;
+                long dCpu = Math.max(0L, nowCpu - prevProcCpuMs);
+                // Normalize across 2 active emulator threads (nvn-translate + guest main)
+                hudCpuVal = Math.max(0f, Math.min(1f, (float) dCpu / (float) (dWall * 2L)));
+            }
+            prevWallMs = nowWall;
+            prevProcCpuMs = nowCpu;
+        }
+        if (hudWatt || hudPct || hudTemp) {
+            try {
+                android.content.Intent bi = getContext().registerReceiver(null, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+                android.os.BatteryManager bm = (android.os.BatteryManager) getContext().getSystemService(Context.BATTERY_SERVICE);
+                int mv = bi != null ? bi.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, 0) : 0;
+                if (hudTemp && bi != null) {
+                    int t10 = bi.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1);
+                    if (t10 > 0) hudTempVal = t10 / 10.0f;
+                }
+                if (hudPct) {
+                    float pct = -1f;
+                    if (bi != null) {
+                        int lv = bi.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                        int sc = bi.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                        if (lv >= 0 && sc > 0) pct = (lv * 100.0f) / sc;
+                    }
+                    if (pct >= 0f) hudPctVal = pct;
+                }
+                if (hudWatt && bm != null && mv > 0) {
+                    long cur = bm.getLongProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+                    if (cur != 0 && cur != Long.MIN_VALUE) {
+                        double amps = Math.abs((double) cur);
+                        if (amps > 20000.0) amps /= 1_000_000.0;
+                        else if (amps > 20.0) amps /= 1_000.0;
+                        double volts = mv > 100 ? mv / 1000.0 : (double) mv;
+                        hudWattVal = (float) (amps * volts);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+    private String buildHudLine() {
+        StringBuilder sb = new StringBuilder();
+        boolean fgOn = isZeroFgActive();
+        float realFps = fstats[0];
+        boolean fakeActive = fgOn && hudFpsMode == 2;
+        float dispFps = fakeActive ? realFps * 2.0f : realFps;
+        if (hudFpsMode > 0 && dispFps > 0f) {
+            sb.append(String.format(Locale.ROOT, "%.0fFPS", dispFps));
+            if (fakeActive) sb.append(" (FG)");
+        }
+        if (hudMs && dispFps > 0f) {
+            if (sb.length() > 0) sb.append(' ');
+            float ms = fakeActive ? (fstats[1] * 0.5f) : fstats[1];
+            sb.append(String.format(Locale.ROOT, "%.1fms", ms > 0f ? ms : (1000f / dispFps)));
+        }
+        if (hudGpu && hudGpuVal >= 0f) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(String.format(Locale.ROOT, "G%.2f", hudGpuVal));
+        }
+        if (hudCpu && hudCpuVal >= 0f) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(String.format(Locale.ROOT, "C%.2f", hudCpuVal));
+        }
+        if (hudWatt && hudWattVal >= 0f) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(String.format(Locale.ROOT, "(%.2fW)", hudWattVal));
+        }
+        if (hudPct && hudPctVal >= 0f) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(String.format(Locale.ROOT, "%.1f%%", hudPctVal));
+        }
+        if (hudTemp && hudTempVal >= 0f) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(String.format(Locale.ROOT, "%.1f°C", hudTempVal));
+        }
+        return sb.toString();
+    }
+    private long lastBatSampleMs = 0L;
+private final Runnable fpsTick = new Runnable() {
+    public void run() {
+        if (!anyHudOn()) return;
+        synchronized (lock) {
+            if (hudFpsMode > 0 || hudMs || hudGpu) {
+                try { DmActivity.nativeFrameStats(fstats); } catch (UnsatisfiedLinkError e) { fstats[0] = 0; }
+            }
+            if (hudGpu && fstats[0] > 0f && fstats[3] >= 0f) {
+                hudGpuVal = Math.max(0f, Math.min(1f, fstats[3] / (1000f / fstats[0])));
+            }
+            if (hudCpu) {
+                long nowWall = SystemClock.elapsedRealtime();
+                long nowCpu = android.os.Process.getElapsedCpuTime();
+                if (prevWallMs >= 0L && nowWall > prevWallMs) {
+                    long dWall = nowWall - prevWallMs;
+                    long dCpu = Math.max(0L, nowCpu - prevProcCpuMs);
+                    hudCpuVal = Math.max(0f, Math.min(1f, (float) dCpu / (float) (dWall * 2L)));
+                }
+                prevWallMs = nowWall; prevProcCpuMs = nowCpu;
+            }
+        }
+        long now = SystemClock.uptimeMillis();
+        if ((hudWatt || hudPct || hudTemp) && now - lastBatSampleMs >= 2000L) {
+            lastBatSampleMs = now;
+            new Thread(() -> sampleTelemetry(), "dm-hud-bat").start();
+        }
+        redraw();
+        postDelayed(this, 500);
+    }
+};
+
+    private float cornerCx, cornerCy, cornerR, safeLeft, safeRight;
     @Override public android.view.WindowInsets onApplyWindowInsets(android.view.WindowInsets in) {
         cornerR = 0; safeLeft = 0;
         if (android.os.Build.VERSION.SDK_INT >= 31) {
@@ -298,7 +440,21 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     @Override public void reloadSettings() { synchronized (lock) { reloadSettingsLocked(); } redraw(); kickHide(); }
     private void reloadSettingsLocked() {
         SharedPreferences p = prefs();
-        deadzone = p.getFloat("move_dz", 0f); showFps = p.getBoolean("fps", true); removeCallbacks(fpsTick); if (showFps) postDelayed(fpsTick, 500); lookGain = p.getFloat("look", 1.0f);
+             deadzone = p.getFloat("move_dz", 0f);
+     int defMode = p.getBoolean("fps", true) ? (isZeroFgActive() ? 2 : 1) : 0;
+     hudFpsMode = Math.max(0, Math.min(2, p.getInt("hud_fps_mode", defMode)));
+     showFps = hudFpsMode > 0;
+     hudMs = p.getBoolean("hud_ms", true);
+     hudGpu = p.getBoolean("hud_gpu", true);
+     hudCpu = p.getBoolean("hud_cpu", true);
+     hudWatt = p.getBoolean("hud_watt", true);
+     hudPct = p.getBoolean("hud_pct", true);
+     hudTemp = p.getBoolean("hud_temp", true);
+     hudPos = Math.max(0, Math.min(2, p.getInt("hud_pos", 1)));
+     removeCallbacks(fpsTick);
+     if (anyHudOn()) { new Thread(() -> sampleTelemetry(), "dm-hud-bat").start(); postDelayed(fpsTick, 500); }
+
+    lookGain = p.getFloat("look", 1.0f);
         wheelKey = p.getInt("wheel_key", wheelDefault);
         mapKey = p.getInt("map_key", mapDefault); if (mapKey == 0) mapOn = false;
         floatOn = floatOffered && p.getBoolean("float_stick", floatDefault);
@@ -622,6 +778,23 @@ if (autoAdsFire) {
         redraw(); kickHide();
         return true;
     }
+
+    private int screenTouchPtr = -1;
+    private final int[] stIds = new int[1];
+    private final float[] stXs = new float[1], stYs = new float[1];
+
+    private void sendNativeScreenTouch(boolean down, float x, float y) {
+    if (!DmActivity.BL2) return;
+    float W = Math.max(1, getWidth()), H = Math.max(1, getHeight());
+    float picW = W, offX = 0f;
+    if (getContext() instanceof DmActivity && ((DmActivity) getContext()).startedAspect != 2) {
+        picW = Math.min(W, H * 16f / 9f);
+        offX = (W - picW) * 0.5f;
+    }
+    float nx = Math.max(0f, Math.min(1f, (x - offX) / picW));
+    float ny = Math.max(0f, Math.min(1f, y / H));
+}
+
     private void touch(MotionEvent e) {
         ensureBuilt();
         if (edit) { editTouch(e); return; }

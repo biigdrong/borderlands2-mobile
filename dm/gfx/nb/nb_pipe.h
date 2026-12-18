@@ -23,8 +23,8 @@
 
 enum { NBP_G_BLEND, NBP_G_COLOR, NBP_G_POLY, NBP_G_DS, NBP_G_VFMT, NBP_G_MISC, NBP_GROUPS };   // 0..4 = NB-13a's NBS_K_*
 enum { NBP_SPANS = 2, NBP_GROUP_MAX = 256,        // byte ranges of the state per group; largest group
-       NBP_IDS = 1024, NBP_DHASH = 2048,          // ids per group dictionary (full -> it restarts, the memo is cleared)
-       NBP_ENTRIES = 4096, NBP_SLOTS = 8192,      // memo entries (full -> cleared) and its open-addressing table
+       NBP_IDS = 4096, NBP_DHASH = 8192,          // ids per group dictionary (full -> it restarts, the memo is cleared)
+       NBP_ENTRIES = 32768, NBP_SLOTS = 65536,    // memo entries (full -> cleared) and its open-addressing table
        NBP_KEY_WORDS = 16 };
 typedef struct { uint16_t off[NBP_SPANS], len[NBP_SPANS]; } nbp_span;   // where a group's bytes lie in the state struct (len 0 = unused)
 

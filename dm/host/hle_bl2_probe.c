@@ -1680,47 +1680,53 @@ static void bl2_apply_direct_touch_look(void) {
     if (!g_pc_cls) return;
     if (__atomic_load_n(&g_cheat_state, __ATOMIC_ACQUIRE) != 1) return;
 
-    // 15.5 ms lock (~64 Hz) ensures every 60 FPS render frame gets an immediate sample without skipping
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
     if (g_last_rot_ns && (now_ns - g_last_rot_ns) < 15500000ull) return;
     g_last_rot_ns = now_ns;
 
-    double raw_dx = 0.0, raw_dy = 0.0;
     dm_touch_look_add(0.0f, 0.0f, -12345.0f);
-    raw_dx = g_bl2_drain_x;
-    raw_dy = g_bl2_drain_y;
+    double raw_dx = g_bl2_drain_x;
+    double raw_dy = g_bl2_drain_y;
 
-    // Snappy 85% immediate finger response + 15% micro-smoothing (eliminates camera trailing lag)
-    g_smooth_dx = g_smooth_dx * 0.15 + raw_dx * 0.85;
-    g_smooth_dy = g_smooth_dy * 0.15 + raw_dy * 0.85;
-    if (g_smooth_dx > -1e-6 && g_smooth_dx < 1e-6) g_smooth_dx = 0.0;
-    if (g_smooth_dy > -1e-6 && g_smooth_dy < 1e-6) g_smooth_dy = 0.0;
+    static double s_smooth_w = -1.0;
+    if (s_smooth_w < 0.0) {
+        const char *se = getenv("DM_SWIPE_SMOOTH");
+        double pct = (se && *se) ? atof(se) : 0.0;
+        if (pct < 0.0) pct = 0.0;
+        if (pct > 50.0) pct = 50.0;
+        s_smooth_w = pct / 100.0;
+    }
+    g_smooth_dx = g_smooth_dx * s_smooth_w + raw_dx * (1.0 - s_smooth_w);
+    g_smooth_dy = g_smooth_dy * s_smooth_w + raw_dy * (1.0 - s_smooth_w);
 
-    // Exit immediately when not swiping — prevents touching Unreal objects during Save & Quit teardown
     if (g_smooth_dx == 0.0 && g_smooth_dy == 0.0) {
-        // Still update sniper zoom state if ADS is held so release-to-fire triggers accurately
-        if (g_bl2_ads_held && g_pc_inst && g_cam_off > 0) {
+        if (!g_bl2_ads_held) {
+            if (__atomic_load_n(&g_is_sniper_zoom, __ATOMIC_RELAXED) != 0)
+                __atomic_store_n(&g_is_sniper_zoom, 0, __ATOMIC_RELAXED);
+            return;
+        }
+        if (g_pc_inst >= 0x1040000000ull && g_pc_inst < 0x1a00000000ull && g_cam_off > 0) {
             uint64_t cam = rd64(g_pc_inst + g_cam_off);
-            if (cam >= 0x1040000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+            if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
                 float zfov = 85.0f;
                 for (int off = 0x400; off <= 0x900; off += 4) {
-                    float f = *(volatile float *)(uintptr_t)(cam + off);
-                    if (f >= 5.0f && f < zfov) zfov = f;
+                    float f = 0.0f;
+                    if (safe_read(cam + off, &f, 4) && f >= 5.0f && f < zfov) zfov = f;
                 }
                 __atomic_store_n(&g_is_sniper_zoom, (zfov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
             }
-        } else {
-            __atomic_store_n(&g_is_sniper_zoom, 0, __ATOMIC_RELAXED);
         }
         return;
     }
 
-    if (!g_pc_inst || rd64(g_pc_inst + 0x50) != g_pc_cls) {
+    int pc_valid = (g_pc_inst >= 0x1040000000ull && g_pc_inst < 0x1a00000000ull &&
+                    rd64(g_pc_inst + 0x50) == g_pc_cls);
+    if (!pc_valid) {
         static uint64_t last_pc_scan_ms = 0;
         uint64_t cur_ms = now_ns / 1000000ull;
-        if (cur_ms - last_pc_scan_ms < 250) return; // Never scan GObjObjects more than 4x/sec!
+        if (cur_ms - last_pc_scan_ms < 500) return;
         last_pc_scan_ms = cur_ms;
 
         g_pc_inst = 0;
@@ -1728,17 +1734,19 @@ static void bl2_apply_direct_touch_look(void) {
         g_yaw_offs[0]   = 0xa8; g_num_yaw   = 1;
         g_mirrors_done  = 0;
         if (g_gobj_sym) {
-            g_gobj_data = rd64(g_gobj_sym);
-            g_gobj_num = rd32(g_gobj_sym + 8);
-                if (g_gobj_data >= 0x1000000000ull && g_gobj_num > 0 && g_gobj_num < 500000) {
+            uint64_t data = rd64(g_gobj_sym);
+            int32_t num   = rd32(g_gobj_sym + 8);
+            if (data >= 0x1000000000ull && num > 0 && num < 500000) {
+                g_gobj_data = data;
+                g_gobj_num  = num;
                 uint64_t best_pc = 0;
                 for (int32_t i = g_gobj_num - 1; i >= 0; i--) {
                     uint64_t o = rd64(g_gobj_data + (uint64_t)i * 8);
                     if (o < 0x1040000000ull || o >= 0x1a00000000ull) continue;
                     if (rd64(o + 0x50) != g_pc_cls) continue;
-                    uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
-                    if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
-                    if (!best_pc && rd64(o + 0x40) != 0) best_pc = o;
+                 uint64_t cam = (g_cam_off > 0) ? rd64(o + g_cam_off) : 0;
+                 if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) { best_pc = o; break; }
+                 if (!best_pc && o != 0x108b000000ull && rd64(o + 0x40) != 0) best_pc = o;
                 }
                 if (best_pc) {
                     g_pc_inst = best_pc;
@@ -1749,20 +1757,19 @@ static void bl2_apply_direct_touch_look(void) {
     }
     if (!g_pc_inst) return;
 
-    // Scan PlayerCamera's CameraCache (+0x400..+0x900) for the live zoomed sniper FOV
     float live_fov = 85.0f;
     if (g_cam_off > 0) {
         uint64_t cam = rd64(g_pc_inst + g_cam_off);
-        if (cam >= 0x1040000000ull && cam < 0x1a00000000ull && rd64(cam + 0x50) >= 0x1000000000ull) {
+        if (cam >= 0x1040000000ull && cam < 0x1a00000000ull) {
             for (int off = 0x400; off <= 0x900; off += 4) {
-                float f = *(volatile float *)(uintptr_t)(cam + off);
-                if (f >= 5.0f && f < live_fov) {
-                    live_fov = f;
-                }
+                float f = 0.0f;
+                if (safe_read(cam + off, &f, 4) && f >= 5.0f && f < live_fov) live_fov = f;
             }
         }
     }
     __atomic_store_n(&g_is_sniper_zoom, (live_fov < 45.0f) ? 1 : 0, __ATOMIC_RELAXED);
+
+
 
     volatile int32_t *rot = (volatile int32_t *)(uintptr_t)(g_pc_inst + 0xa4);
     int32_t cur_p = (int32_t)(int16_t)(rot[0] & 0xFFFF);
@@ -1821,12 +1828,13 @@ static void bl2_apply_direct_touch_look(void) {
 }
 
 static void pe_hook(void *o, void *f, void *p, void *r) {
-    __atomic_fetch_add(&g_pe_hits, 1, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_pending_on, __ATOMIC_RELAXED)) cheat_drain();
     if (g_nminds) cheat_ai_tick();
     g_pe_orig(o, f, p, r);
     bl2_apply_direct_touch_look();
 }
+
+
 
 // 最小 ARM64 hook：目标前 16 字节搬到跳板（+ ldr x16/br 回 target+16），再在目标写 ldr x16/br 到 hook
 static int bl2_hook(uint64_t addr, void *hookfn, void **orig) {

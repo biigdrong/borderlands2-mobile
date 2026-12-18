@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 只要一个权限：所有文件访问（读玩家放在 Download/S2X/D2R Mobile/data 的游戏资源）。不联网、不要别的权限。 -->
-<!-- Only one permission: all files access (to read the game resources the player puts in Download/S2X/D2R Mobile/data). No network, no other permissions. -->
+<!-- 只要一个权限：所有文件访问（读玩家放在 Download/Borderlands2Mobile 的游戏资源）。不联网、不要别的权限。 -->
+<!-- Only one permission: all files access (to read the game resources the player puts in Download/Borderlands2Mobile). No network, no other permissions. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- [DOOM] Android 10 (the minSdk 29 build) has no all files access: the old storage permission with requestLegacyExternalStorage reads the same folders -->
