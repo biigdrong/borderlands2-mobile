@@ -5551,7 +5551,7 @@ void async_worker(){
 // Queue the build of this draw's pipeline (once); false when the caller should build it now: a module without a bundle key,
 // a record that failed to build in the background before, or the warm-up threads stopped.
 bool async_request(const VkGraphicsPipelineCreateInfo &ci,const XbgPipelineKey &key,const std::string &bytes){
-    {std::lock_guard<std::mutex> l(mu);if(async_pending.count(bytes))return true;if(stop.load() || async_failed.count(bytes))return false;Rec r;
+    {std::lock_guard<std::mutex> l(mu);if(async_pending.count(bytes))return true;if(stop.load() || async_failed.count(bytes) || async_q.size()>=512)return false;Rec r;
         for(uint32_t i=0;i<ci.stageCount;i++){auto it=ids.find(ci.pStages[i].module);if(it==ids.end())return false;r.keys.push_back(id_keys[it->second]);}
         r.words.assign(key.words,key.words+key.count);async_pending.insert(bytes);async_q.push_back(std::move(r));}
     if(!async_thread.joinable())async_thread=std::thread(async_worker);
@@ -8074,7 +8074,11 @@ bool first_draw_covers(const Pass &p,int prim,int first,int count,const p_draw_i
 // for every draw after its first counter reset but never reports them, so counting alone excluded every draw (fc46144).
 bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att,const VkPipelineDepthStencilStateCreateInfo &ds){
     if(!warm::async_on || capture.active)return false;
-    if(warm::async_mode>=2)return true;
+    if(warm::async_mode>=2){
+    if(ds.depthWriteEnable)return false;
+    for(auto &a:att)if(a.colorWriteMask && a.blendEnable)return true;
+    return false;
+}
     if((state.count_samples && samples_report_seen) || nrocc::in_pair() || ds.depthWriteEnable)return false;
     if(ds.stencilTestEnable && (ds.front.writeMask || ds.back.writeMask))return false;
     bool writes=false;for(auto &a:att)if(a.colorWriteMask){if(!a.blendEnable || a.dstColorBlendFactor==VK_BLEND_FACTOR_ZERO)return false;writes=true;}
@@ -8082,6 +8086,7 @@ bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att
     for(unsigned i=0;i<5;i++)if(state.shader[i]){if(!state.shader[i]->storage_writes.empty())return false;for(auto &b:state.shader[i]->bindings)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)return false;}
     return true;
 }
+
 // 盖满整个界面矩形的无贴图块（同 nvn_mtl.m ui_cover_all）：顶点 4 个 × 20 字节，投影后正好铺满界面矩形
 // An untextured quad covering the whole UI rectangle (as nvn_mtl.m ui_cover_all): 4 vertices × 20 bytes that, after projection, exactly fill the UI rectangle
 bool ui_cover_all(double hf){
