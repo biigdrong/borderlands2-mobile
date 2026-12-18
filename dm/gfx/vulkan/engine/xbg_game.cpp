@@ -8114,22 +8114,7 @@ bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att
     return true;
 }
 
-    if((state.count_samples && samples_report_seen) || nrocc::in_pair() || ds.depthWriteEnable)return false;
-    if(ds.stencilTestEnable && (ds.front.writeMask || ds.back.writeMask))return false;
-    bool writes=false;for(auto &a:att)if(a.colorWriteMask){if(!a.blendEnable || a.dstColorBlendFactor==VK_BLEND_FACTOR_ZERO)return false;writes=true;}
-    if(!writes)return false;
-    for(unsigned i=0;i<5;i++)if(state.shader[i]){if(!state.shader[i]->storage_writes.empty())return false;for(auto &b:state.shader[i]->bindings)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)return false;}
-    return true;
-}
-
-    if((state.count_samples && samples_report_seen) || nrocc::in_pair() || ds.depthWriteEnable)return false;
-    if(ds.stencilTestEnable && (ds.front.writeMask || ds.back.writeMask))return false;
-    bool writes=false;for(auto &a:att)if(a.colorWriteMask){if(!a.blendEnable || a.dstColorBlendFactor==VK_BLEND_FACTOR_ZERO)return false;writes=true;}
-    if(!writes)return false;
-    for(unsigned i=0;i<5;i++)if(state.shader[i]){if(!state.shader[i]->storage_writes.empty())return false;for(auto &b:state.shader[i]->bindings)if(b.type==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)return false;}
-    return true;
-}
-
+    
 // 盖满整个界面矩形的无贴图块（同 nvn_mtl.m ui_cover_all）：顶点 4 个 × 20 字节，投影后正好铺满界面矩形
 // An untextured quad covering the whole UI rectangle (as nvn_mtl.m ui_cover_all): 4 vertices × 20 bytes that, after projection, exactly fill the UI rectangle
 bool ui_cover_all(double hf){
