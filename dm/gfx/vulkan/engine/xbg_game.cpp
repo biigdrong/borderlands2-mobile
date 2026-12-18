@@ -8076,6 +8076,7 @@ bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att
     if(!warm::async_on || capture.active)return false;
     if(warm::async_mode>=2){
     if(ds.depthWriteEnable)return false;
+    for(Image *r:draw_reads)if(r->aspects&VK_IMAGE_ASPECT_DEPTH_BIT)return false;
     for(auto &a:att)if(a.colorWriteMask && a.blendEnable)return true;
     return false;
 }
@@ -10102,9 +10103,8 @@ extern "C" int xbg_game_initialize(const xbg_game_config *c,char *error,size_t b
      {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-sync-cache-save").c_str(),"rb");sync_cache_save=false;if(m){sync_cache_save=fgetc(m)=='1';fclose(m);}}
      {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-xview-guard").c_str(),"rb");xview_guard=false;if(m){xview_guard=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_XVIEW_GUARD"))xview_guard=atoi(e)!=0;
       xbg_logf("NVN readback buffers the other slot reads are written by the GPU=%d (marker gfx-xview-guard)",int(xview_guard));}
-     {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-upload-prologue").c_str(),"rb");upload_prologue=false;if(m){upload_prologue=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_UPLOAD_PROLOGUE"))upload_prologue=atoi(e)!=0;
-      xbg_logf("NVN whole uploads of images not yet used in a submission go ahead of it=%d (marker gfx-upload-prologue)",int(upload_prologue));}
           {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-async-pipelines").c_str(),"rb");warm::async_mode=0;warm::async_on=false;if(m){int c=fgetc(m);warm::async_mode=c=='2'?2:c!='0'?1:0;warm::async_on=warm::async_mode>0;fclose(m);}else if(const char *e=getenv("DM_GFX_ASYNC_PIPELINES")){warm::async_mode=atoi(e);warm::async_on=warm::async_mode>0;}
+      if(warm::async_mode>=2)draw_reads_on=true;
       xbg_logf("NVN background builds for skippable draws=%d (marker gfx-async-pipelines)",warm::async_mode);}
      {uint32_t n=0;vkEnumerateDeviceExtensionProperties(cfg.physical,nullptr,&n,nullptr);std::vector<VkExtensionProperties> ext(n);vkEnumerateDeviceExtensionProperties(cfg.physical,nullptr,&n,ext.data());
       std::string list;for(auto &e:ext){list+=e.extensionName;list+=' ';}
