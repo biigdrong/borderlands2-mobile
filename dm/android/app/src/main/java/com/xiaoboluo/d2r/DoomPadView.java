@@ -122,6 +122,8 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     private boolean autoSprintLock = true, sprintLocked = false, sprintHover = false;
     private long sprintPulseUntil = 0;
     private boolean hideLeftStick = false;
+    private boolean menuTouchMode = false;
+
     // "split" (doom_controls, the editor's Grouped / Separate button; GitHub issue #9): every button is placed on its own: the A/B/X/Y
     // diamond is no group and the d-pad becomes four buttons. Off (default) = as before: the diamond and the d-pad move as one.
     private boolean split;
@@ -181,41 +183,56 @@ public class DoomPadView extends View implements FrontMenu.Pad, PadSurface.Paint
     // ---- the controls of a preset
     private void build(int layout) {
         ctls.clear(); builtFor = layout;
-        if (layout < 0) {   // DOOM 2016's pad
+                if (layout < 0) {   // DOOM 2016 / BL2 default pad
             int B = K_BUTTON;
-            // right cluster: diamond X top, A right, B bottom, Y left
-            ctls.add(new Ctl("x", "X", B, KeyEvent.KEYCODE_R, ABXY_FX, ABXY_FY, 0, -GAP, 26, 26, false)); ctls.add(new Ctl("a", "A", B, KeyEvent.KEYCODE_ENTER, ABXY_FX, ABXY_FY, GAP, 0, 28, 28, false));
-            ctls.add(new Ctl("b", "B", B, KeyEvent.KEYCODE_ESCAPE, ABXY_FX, ABXY_FY, 0, GAP, 26, 26, false)); ctls.add(new Ctl("y", "Y", B, KeyEvent.KEYCODE_F, ABXY_FX, ABXY_FY, -GAP, 0, 26, 26, false));
-            // right thumb: MELEE (R3) next to where FIRE used to be
-            ctls.add(new Ctl("rs", "R3", B, KeyEvent.KEYCODE_BUTTON_THUMBR, 0.86f, 0.79f, -88, 14, 28, 28, false));
-            ctls.add(new Ctl("r", "R", B, KeyEvent.KEYCODE_E, 0.84f, 0.09f, 0, 0, 26, 26, false)); Ctl zr = new Ctl("zr", "ZR", B, KeyEvent.KEYCODE_CTRL_LEFT, 0.95f, 0.09f, 0, 0, 28, 28, false);
-            if (DmActivity.BL2) zr.look = true;   // [BL2] 按住 ZR（开火）时同一根手指拖动也能转视角
-            ctls.add(zr);
-            ctls.add(new Ctl("plus", "+", B, KeyEvent.KEYCODE_TAB, 0.62f, 0.09f, 0, 0, 22, 22, false));
-            // left: the d-pad (one control, 8 directions; drawn as DOOM's four buttons), L / ZL, "-", the gear in the middle
-            if (split) {   // "split" (editor toggle): the d-pad's four buttons are separate controls, each placed on its own
-                ctls.add(new Ctl("dpad_up", "↑", B, KeyEvent.KEYCODE_DPAD_UP, DPAD_FX, DPAD_FY, 0, -GAP, 24, 24, false)); ctls.add(new Ctl("dpad_right", "→", B, KeyEvent.KEYCODE_DPAD_RIGHT, DPAD_FX, DPAD_FY, GAP, 0, 24, 24, false));
-                ctls.add(new Ctl("dpad_down", "↓", B, KeyEvent.KEYCODE_DPAD_DOWN, DPAD_FX, DPAD_FY, 0, GAP, 24, 24, false)); ctls.add(new Ctl("dpad_left", "←", B, KeyEvent.KEYCODE_DPAD_LEFT, DPAD_FX, DPAD_FY, -GAP, 0, 24, 24, false));
-            } else ctls.add(new Ctl("dpad", "", K_DPAD, 0, DPAD_FX, DPAD_FY, 0, 0, GAP + 24, GAP + 24, false));
-            ctls.add(new Ctl("l", "L", B, KeyEvent.KEYCODE_Q, 0.16f, 0.09f, 0, 0, 26, 26, false)); ctls.add(new Ctl("zl", "ZL", B, KeyEvent.KEYCODE_SHIFT_LEFT, 0.05f, 0.09f, 0, 0, 28, 28, false));
-            if (DmActivity.BL2) ctls.add(new Ctl("ls", "L3", B, KeyEvent.KEYCODE_BUTTON_THUMBL, 0.09f, 0.84f, 0, 0, 28, 28, false));   // [BL2] L3 按键（替代原 AI 按钮的位置）
-            ctls.add(new Ctl("minus", "-", B, KeyEvent.KEYCODE_M, 0.38f, 0.09f, 0, 0, 22, 22, false));
-            Ctl st = new Ctl("stick_l", "", K_STICK, 0, 0.12f, 0.42f, 0, 0, STICK_R, STICK_R, false); st.clickKey = KeyEvent.KEYCODE_BUTTON_THUMBL; ctls.add(st);
-        } else if (skin.theme != null) {   // nx2android's ergonomic layout
-            for (PadTheme.Ctl c : skin.theme.layouts[layout]) {
-                int kind = c.kind == PadTheme.STICK_L || c.kind == PadTheme.STICK_R ? K_STICK : c.kind == PadTheme.DPAD ? K_DPAD : c.kind == PadTheme.MENU ? K_MENU : K_BUTTON;
-                if (kind == K_DPAD && split) {   // the same four separate buttons in the theme's d-pad box (thirds of it)
-                    float t = c.w / 3; String[] n = {"dpad_up", "dpad_right", "dpad_down", "dpad_left"}, lab = {"↑", "→", "↓", "←"};
-                    int[] key = {KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT}; float[][] o = {{0, -t}, {t, 0}, {0, t}, {-t, 0}};
-                    for (int i = 0; i < 4; i++) ctls.add(new Ctl(n[i], lab[i], K_BUTTON, key[i], c.ax, c.y + o[i][1], c.x + o[i][0], 0, t / 2, t / 2, true));
-                    continue;
+            if (DmActivity.BL2) {
+                // Top-left D-Pad
+                if (split) {
+                    ctls.add(new Ctl("dpad_up", "↑", B, KeyEvent.KEYCODE_DPAD_UP, 0.09f, 0.21f, 0, -45, 22, 22, false));
+                    ctls.add(new Ctl("dpad_right", "→", B, KeyEvent.KEYCODE_DPAD_RIGHT, 0.09f, 0.21f, 45, 0, 22, 22, false));
+                    ctls.add(new Ctl("dpad_down", "↓", B, KeyEvent.KEYCODE_DPAD_DOWN, 0.09f, 0.21f, 0, 45, 22, 22, false));
+                    ctls.add(new Ctl("dpad_left", "←", B, KeyEvent.KEYCODE_DPAD_LEFT, 0.09f, 0.21f, -45, 0, 22, 22, false));
+                } else {
+                    ctls.add(new Ctl("dpad", "", K_DPAD, 0, 0.09f, 0.21f, 0, 0, 45 + 22, 45 + 22, false));
                 }
-                Ctl k = new Ctl(c.name, c.kind == PadTheme.MENU ? "⚙" : c.label, kind, kind == K_MENU ? SETTINGS : keyOf(c.btn), c.ax, c.y, c.x, 0, c.w / 2, c.h / 2, true);
-                if (kind == K_STICK) { k.right = c.kind == PadTheme.STICK_R; k.clickKey = k.right ? KeyEvent.KEYCODE_BUTTON_THUMBR : KeyEvent.KEYCODE_BUTTON_THUMBL; k.grab = 1.15f; }
-                if (DmActivity.BL2 && k.key == KeyEvent.KEYCODE_CTRL_LEFT) k.look = true;   // [BL2] 按住 ZR（开火）时，同一根手指拖动也能转视角
-                ctls.add(k);
+                // Top-right ZL, +, -
+                Ctl zl = new Ctl("zl", "ZL", B, KeyEvent.KEYCODE_SHIFT_LEFT, 0.79f, 0.13f, 0, 0, 36, 36, false);
+                ctls.add(zl);
+                ctls.add(new Ctl("plus", "+", B, KeyEvent.KEYCODE_TAB, 0.955f, 0.10f, 0, 0, 24, 24, false));
+                ctls.add(new Ctl("minus", "-", B, KeyEvent.KEYCODE_M, 0.955f, 0.30f, 0, 0, 24, 24, false));
+                // Right-side X / Y / A / B diamond
+                ctls.add(new Ctl("x", "X", B, KeyEvent.KEYCODE_R, 0.91f, 0.62f, 0, -44, 24, 24, false));
+                ctls.add(new Ctl("a", "A", B, KeyEvent.KEYCODE_ENTER, 0.91f, 0.62f, 44, 0, 24, 24, false));
+                ctls.add(new Ctl("b", "B", B, KeyEvent.KEYCODE_ESCAPE, 0.91f, 0.62f, 0, 44, 24, 24, false));
+                ctls.add(new Ctl("y", "Y", B, KeyEvent.KEYCODE_F, 0.91f, 0.62f, -44, 0, 24, 24, false));
+                // Large ZR fire/ADS button + bottom-right R3, L, R row
+                Ctl zr = new Ctl("zr", "ZR", B, KeyEvent.KEYCODE_CTRL_LEFT, 0.745f, 0.68f, 0, 0, 38, 38, false);
+                zr.look = true;
+                ctls.add(zr);
+                ctls.add(new Ctl("rs", "R3", B, KeyEvent.KEYCODE_BUTTON_THUMBR, 0.745f, 0.90f, 0, 0, 26, 26, false));
+                ctls.add(new Ctl("l", "L", B, KeyEvent.KEYCODE_Q, 0.842f, 0.90f, 0, 0, 26, 26, false));
+                ctls.add(new Ctl("r", "R", B, KeyEvent.KEYCODE_E, 0.935f, 0.90f, 0, 0, 26, 26, false));
+                // Floating left stick (hidden while idle, appears under left thumb)
+                Ctl st = new Ctl("stick_l", "", K_STICK, 0, 0.14f, 0.65f, 0, 0, STICK_R, STICK_R, false);
+                st.clickKey = KeyEvent.KEYCODE_BUTTON_THUMBL;
+                ctls.add(st);
+            } else {
+                ctls.add(new Ctl("x", "X", B, KeyEvent.KEYCODE_R, ABXY_FX, ABXY_FY, 0, -GAP, 26, 26, false)); ctls.add(new Ctl("a", "A", B, KeyEvent.KEYCODE_ENTER, ABXY_FX, ABXY_FY, GAP, 0, 28, 28, false));
+                ctls.add(new Ctl("b", "B", B, KeyEvent.KEYCODE_ESCAPE, ABXY_FX, ABXY_FY, 0, GAP, 26, 26, false)); ctls.add(new Ctl("y", "Y", B, KeyEvent.KEYCODE_F, ABXY_FX, ABXY_FY, -GAP, 0, 26, 26, false));
+                ctls.add(new Ctl("rs", "R3", B, KeyEvent.KEYCODE_BUTTON_THUMBR, 0.86f, 0.79f, -88, 14, 28, 28, false));
+                ctls.add(new Ctl("r", "R", B, KeyEvent.KEYCODE_E, 0.84f, 0.09f, 0, 0, 26, 26, false)); Ctl zr = new Ctl("zr", "ZR", B, KeyEvent.KEYCODE_CTRL_LEFT, 0.95f, 0.09f, 0, 0, 28, 28, false);
+                ctls.add(zr);
+                ctls.add(new Ctl("plus", "+", B, KeyEvent.KEYCODE_TAB, 0.62f, 0.09f, 0, 0, 22, 22, false));
+                if (split) {
+                    ctls.add(new Ctl("dpad_up", "↑", B, KeyEvent.KEYCODE_DPAD_UP, DPAD_FX, DPAD_FY, 0, -GAP, 24, 24, false)); ctls.add(new Ctl("dpad_right", "→", B, KeyEvent.KEYCODE_DPAD_RIGHT, DPAD_FX, DPAD_FY, GAP, 0, 24, 24, false));
+                    ctls.add(new Ctl("dpad_down", "↓", B, KeyEvent.KEYCODE_DPAD_DOWN, DPAD_FX, DPAD_FY, 0, GAP, 24, 24, false)); ctls.add(new Ctl("dpad_left", "←", B, KeyEvent.KEYCODE_DPAD_LEFT, DPAD_FX, DPAD_FY, -GAP, 0, 24, 24, false));
+                } else ctls.add(new Ctl("dpad", "", K_DPAD, 0, DPAD_FX, DPAD_FY, 0, 0, GAP + 24, GAP + 24, false));
+                ctls.add(new Ctl("l", "L", B, KeyEvent.KEYCODE_Q, 0.16f, 0.09f, 0, 0, 26, 26, false)); ctls.add(new Ctl("zl", "ZL", B, KeyEvent.KEYCODE_SHIFT_LEFT, 0.05f, 0.09f, 0, 0, 28, 28, false));
+                ctls.add(new Ctl("minus", "-", B, KeyEvent.KEYCODE_M, 0.38f, 0.09f, 0, 0, 22, 22, false));
+                Ctl st = new Ctl("stick_l", "", K_STICK, 0, 0.12f, 0.42f, 0, 0, STICK_R, STICK_R, false); st.clickKey = KeyEvent.KEYCODE_BUTTON_THUMBL; ctls.add(st);
             }
         }
+
         if (!split) for (Ctl c : ctls) if (c.kind == K_BUTTON && ("a".equals(c.name) || "b".equals(c.name) || "x".equals(c.name) || "y".equals(c.name))) c.group = "abxy";
         loadPlaces();
     }
@@ -404,29 +421,40 @@ private final Runnable fpsTick = new Runnable() {
 
     private float cornerCx, cornerCy, cornerR, safeLeft, safeRight;
     @Override public android.view.WindowInsets onApplyWindowInsets(android.view.WindowInsets in) {
-        cornerR = 0; safeLeft = 0;
+        cornerR = 0; safeLeft = 0; safeRight = 0;
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             android.view.RoundedCorner rc = in.getRoundedCorner(android.view.RoundedCorner.POSITION_TOP_LEFT);
             if (rc != null) { cornerR = rc.getRadius(); cornerCx = rc.getCenter().x; cornerCy = rc.getCenter().y; }
             safeLeft = in.getInsets(android.view.WindowInsets.Type.displayCutout()).left;
+            safeRight = in.getInsets(android.view.WindowInsets.Type.displayCutout()).right;
         }
         redraw();
         return super.onApplyWindowInsets(in);
     }
-    private float cornerLeft(float y) {   // x where the corner arc ends at height y (0 below the arc)
+    private float cornerLeft(float y) {
         if (cornerR <= 0 || y >= cornerCy) return 0;
         float dy = cornerCy - y; return dy >= cornerR ? cornerCx : cornerCx - (float) Math.sqrt(cornerR * cornerR - dy * dy);
     }
     private void drawFps(Canvas c) {
-        if (!showFps || fstats[0] <= 0) return;
-        String t = String.format(Locale.ROOT, "%.0f fps  %.1f ms (max %.0f)%s", fstats[0], fstats[1], fstats[2],
-            fstats[3] >= 0 ? String.format(Locale.ROOT, "  GPU %.1f", fstats[3]) : "");
-        // top left corner, clear of the rounded screen corner; green, half the old size, no background
-        text.setTextSize(7.5f * dp); text.setColor(0xff5cff5c); text.setAlpha(255);
-        float y = text.getTextSize(), top = y + text.ascent();
+        if (!anyHudOn()) return;
+        String t = buildHudLine();
+        if (t.isEmpty()) return;
+        text.setTextSize(10f * dp);
+        float padH = 5f * dp, padV = 2.5f * dp;
+        float tw = text.measureText(t);
+        float top = 4f * dp;
+        float baseline = top + padV - text.ascent();
+        float bottom = baseline + text.descent() + padV;
         float left = Math.max(18 * dp, Math.max(safeLeft, cornerLeft(top)) + 6 * dp);
-        c.drawText(t, left + text.measureText(t) / 2, y, text);   // the paint is centred: shift by half the width
+        float right = getWidth() - Math.max(18 * dp, Math.max(safeRight, cornerLeft(top)) + 6 * dp);
+        float cx = hudPos == 1 ? getWidth() * 0.5f : (hudPos == 2 ? right - tw * 0.5f - padH : left + tw * 0.5f + padH);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(0x80000000); // 50% dark background opacity
+        c.drawRoundRect(new RectF(cx - tw * 0.5f - padH, top, cx + tw * 0.5f + padH, bottom), 4f * dp, 4f * dp, fill);
+        text.setColor(0xff5cff5c); text.setAlpha(255);
+        c.drawText(t, cx, baseline, text);
     }
+
     void setControllerMode(boolean on) {
         synchronized (lock) {
             if (on == controllerMode) return;
@@ -462,14 +490,11 @@ private final Runnable fpsTick = new Runnable() {
         gearMode = p.getInt("gear_mode", GEAR_NORMAL) == GEAR_NORMAL ? GEAR_NORMAL : GEAR_FADED; gearAlpha = Math.max(1, Math.min(100, p.getInt("gear_alpha", GEAR_ALPHA_DEFAULT)));
         opacity = Math.max(5, Math.min(100, p.getInt("opacity", OPACITY_DEFAULT))) / 100f; sizeK = Math.max(60, Math.min(160, p.getInt("size", SIZE_DEFAULT))) / 100f;
         shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); autoAdsFire = p.getBoolean("auto_ads_fire", true); autoSprintLock = p.getBoolean("auto_sprint_lock", true);
-        if (!autoSprintLock) sprintLocked = false; hideLeftStick = p.getBoolean("hide_left_stick", false); tick = p.getBoolean("tick", false);
+        if (!autoSprintLock) sprintLocked = false; hideLeftStick = p.getBoolean("hide_left_stick", DmActivity.BL2); tick = p.getBoolean("tick", false);
+        menuTouchMode = p.getBoolean("menu_touch_mode", false);
+
         autoHide = p.getBoolean("pad_autohide", false); autoHideSec = Math.max(2, Math.min(30, p.getInt("pad_autohide_s", 5)));
         if (!autoHide) autoHidden = false;
-
-
-
-
-
         boolean sp = p.getBoolean("split", false); if (sp != split) { split = sp; if (builtFor != -2) { releaseAllLocked(); builtFor = -2; } }
         String pr = p.getString("preset", defPreset); if (!pr.equals(preset)) { preset = pr; builtFor = -2; }
         if (builtFor != -2) loadPlaces();
@@ -804,19 +829,27 @@ if (autoAdsFire) {
         case MotionEvent.ACTION_DOWN: case MotionEvent.ACTION_POINTER_DOWN: {
             Ctl c = hit(x, y, false), ms;
             if (c != null && c.kind == K_MENU) { c.pointer = id; menuPtr = id; menuMoved = false; menuX0 = x; menuY0 = y; float[] b = box(c); menuGX = b[0] - x; menuGY = b[1] - y; }
-            else if (controllerMode) { /* a real controller drives the game: only the menu button, and no axes from this pad (they would make the touch pad
-                the active controller in front_android.c) */ }
-            else if (c != null && c.kind == K_STICK && c.pointer < 0) { if (floats(c)) grabFloat(c, id, x, y); else grab(c, id, x, y); }
-            else if (c != null && c.kind == K_DPAD && c.pointer < 0) { c.pointer = id; dpadAt(c, x, y); }
-                      else if (sprintLocked && (ms = moveCtl()) != null && Math.hypot(x - sprintBtnPos(ms)[0], y - sprintBtnPos(ms)[1]) <= sprintBtnPos(ms)[2] * 1.5f) {
-              sprintLocked = false; ms.kx = ms.ky = 0; ms.bx = Float.NaN;
-          }
-             // [BL2] L3：点一下锁住（长按），再点一下松开
-            else if (c != null && c.kind == K_CHEAT && c.pointer < 0) { c.pointer = id; }   // [BL2] AI 按钮：按下高亮，抬起时发命令
-            else if (c != null && c.kind == K_BUTTON && c.pointer < 0) { c.pointer = id; if (c.look && fireLook.pointer < 0) lookStart(fireLook, id, x, y);
-                if (wheelKey != 0 && c.key == wheelKey && wheelLook.pointer < 0) lookStart(wheelLook, id, x, y); }
-            else if (c == null && (floatOn || hideLeftStick) && (ms = moveCtl()) != null && ms.pointer < 0 && visible(ms) && inFloatZone(ms, x, y)) grabFloat(ms, id, x, y);   // [issue #40]
-            else if (lookOn && look.pointer < 0) lookStart(look, id, x, y);   // any other free spot turns the view
+            else if (controllerMode) { }
+                   else if (c != null && c.kind == K_STICK && c.pointer < 0 && !(menuTouchMode && !c.right)) { if (floats(c)) grabFloat(c, id, x, y); else grab(c, id, x, y); }
+       else if (c != null && c.kind == K_DPAD && c.pointer < 0) { c.pointer = id; dpadAt(c, x, y); }
+       else if (sprintLocked && (ms = moveCtl()) != null && Math.hypot(x - sprintBtnPos(ms)[0], y - sprintBtnPos(ms)[1]) <= sprintBtnPos(ms)[2] * 1.5f) {
+           sprintLocked = false; ms.kx = ms.ky = 0; ms.bx = Float.NaN;
+       }
+       else if (c != null && c.kind == K_CHEAT && c.pointer < 0) { c.pointer = id; }
+       else if (c != null && c.kind == K_BUTTON && c.pointer < 0) {
+           c.pointer = id;
+           if (c.look && !menuTouchMode && fireLook.pointer < 0) lookStart(fireLook, id, x, y);
+           if (wheelKey != 0 && c.key == wheelKey && wheelLook.pointer < 0) lookStart(wheelLook, id, x, y);
+       }
+       else if (!menuTouchMode && c == null && (floatOn || hideLeftStick) && (ms = moveCtl()) != null && ms.pointer < 0 && visible(ms) && inFloatZone(ms, x, y)) grabFloat(ms, id, x, y);
+       else if (menuTouchMode && c == null && screenTouchPtr < 0) {
+           screenTouchPtr = id;
+           sendNativeScreenTouch(true, x, y);
+       }
+       else if (!menuTouchMode && lookOn && look.pointer < 0) {
+           lookStart(look, id, x, y);
+       }
+
             break;
         }
         case MotionEvent.ACTION_MOVE:
@@ -828,12 +861,16 @@ if (autoAdsFire) {
                     else if (c.kind == K_MENU && pid == menuPtr) menuDrag(c, px, py);
                 }
                 Look l = pid == look.pointer ? look : pid == fireLook.pointer ? fireLook : pid == wheelLook.pointer ? wheelLook : null;
-                if (l != null) {   // every batched sample (getHistoricalX/Y), then the current position
+                if (l != null) {
                     for (int h = 0, n = e.getHistorySize(); h < n; h++) lookMove(l, e.getHistoricalX(k, h), e.getHistoricalY(k, h));
                     lookMove(l, px, py);
                 }
             }
             flushLook();
+            if (screenTouchPtr >= 0) {
+                int idx = e.findPointerIndex(screenTouchPtr);
+                if (idx >= 0) sendNativeScreenTouch(true, e.getX(idx), e.getY(idx));
+            }
             break;
         case MotionEvent.ACTION_UP: case MotionEvent.ACTION_POINTER_UP: case MotionEvent.ACTION_CANCEL: {
             boolean all = a == MotionEvent.ACTION_CANCEL || a == MotionEvent.ACTION_UP;
@@ -846,6 +883,10 @@ if (autoAdsFire) {
             if (id == look.pointer || all) look.pointer = -1;
             if (id == fireLook.pointer || all) fireLook.pointer = -1;
             if (id == wheelLook.pointer || all) wheelLook.pointer = -1;
+            if (id == screenTouchPtr || all) {
+                screenTouchPtr = -1;
+                sendNativeScreenTouch(false, x, y);
+            }
             break;
         }
         }
@@ -1015,11 +1056,16 @@ if (autoAdsFire) {
         if (builtFor != wantLayout()) { post(() -> { synchronized (lock) { ensureBuilt(); } redraw(); }); return PadSurface.NOT_READY; }   // the controls are built on the UI thread
         long s = 17;
         s = s * 31 + w; s = s * 31 + ht; s = s * 31 + builtFor; s = s * 31 + ctls.size();
-        s = s * 31 + ((edit ? 1 : 0) | (controllerMode ? 2 : 0) | (shown ? 4 : 0) | (showFps ? 8 : 0) | (split ? 16 : 0) | gearMode << 5 | (autoHidden ? 128 : 0) | (sprintLocked ? 512 : 0) | (sprintHover ? 1024 : 0) | (hideLeftStick ? 2048 : 0));
+        s = s * 31 + ((edit ? 1 : 0) | (controllerMode ? 2 : 0) | (shown ? 4 : 0) | (showFps ? 8 : 0) | (split ? 16 : 0) | gearMode << 5 | (autoHidden ? 128 : 0) | (sprintLocked ? 512 : 0) | (sprintHover ? 1024 : 0) | (hideLeftStick ? 2048 : 0) | (menuTouchMode ? 4096 : 0));
         s = s * 31 + Float.floatToIntBits(opacity); s = s * 31 + Float.floatToIntBits(sizeK); s = s * 31 + gearAlpha;
         s = s * 31 + skinPack.hashCode(); s = s * 31 + preset.hashCode();
         s = s * 31 + (edSel == null ? -1 : ctls.indexOf(edSel)); s = s * 31 + edBtnDown;
-        if (showFps && !edit) for (float f : fstats) s = s * 31 + Float.floatToIntBits(f);
+             if (anyHudOn() && !edit) {
+         for (float f : fstats) s = s * 31 + Float.floatToIntBits(f);
+         s = s * 31 + hudFpsMode + hudPos * 7;
+         s = s * 31 + Float.floatToIntBits(hudGpuVal) + Float.floatToIntBits(hudCpuVal);
+         s = s * 31 + Float.floatToIntBits(hudWattVal) + Float.floatToIntBits(hudPctVal) + Float.floatToIntBits(hudTempVal);
+     }
         for (Ctl k : ctls) {
             s = s * 31 + (k.pointer >= 0 ? 1 : 0); s = s * 31 + k.dirBits;
             s = s * 31 + Float.floatToIntBits(k.kx); s = s * 31 + Float.floatToIntBits(k.ky);
@@ -1035,7 +1081,7 @@ if (autoAdsFire) {
     if (edit) c.drawColor(0x55000000);
     for (Ctl k : ctls) {
     if (k.kind == K_MENU || (!edit && !visible(k))) continue;
-    if (!edit && hideLeftStick && k.kind == K_STICK && !k.right && k.pointer < 0 && !sprintLocked) continue;
+    if (!edit && (hideLeftStick || menuTouchMode) && k.kind == K_STICK && !k.right && k.pointer < 0 && !sprintLocked) continue;
     drawCtl(c, k);
 }
 
