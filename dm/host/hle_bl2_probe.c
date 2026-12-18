@@ -2107,9 +2107,10 @@ static void *thread_main(void *arg) {
             cheat_log("重扫名字表…");
             cheat_scan();
         }
-        if (__atomic_load_n(&g_cheat_state, __ATOMIC_RELAXED) == 0 && access(con, R_OK) == 0) {
-            if (!cheat_scan()) { sleep(5); continue; }
-        }
+        if (__atomic_load_n(&g_cheat_state, __ATOMIC_RELAXED) == 0) {
+    if (!cheat_scan()) { sleep(5); continue; }
+}
+
         if (trigger() && access(rq, R_OK) == 0) {
             sleep(1);
             unlink(rq);
