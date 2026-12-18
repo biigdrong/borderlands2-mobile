@@ -5264,8 +5264,7 @@ bool pipe_memo_valid_m0=false;   // the previous draw's pipeline (pipe_memo_key 
 [[maybe_unused]] static const bool pipe_memo_valid_reg=nbx::reg(nbx::K_pipe_memo_valid,&pipe_memo_valid_m0,"pipe_memo_valid");
 uint64_t pipeline_tick=0;
 #ifdef DM_GAME_BL2
-size_t pipeline_object_limit=65536;
- // [BL2] 实测工作集超过 4096 种组合，4096 时每帧都在建一条挤一条；8192 消除这种重建
+size_t pipeline_object_limit=8192; // [BL2] 实测工作集超过 4096 种组合，4096 时每帧都在建一条挤一条；8192 消除这种重建
 #else
 size_t pipeline_object_limit=4096; // field scenes exceed 256 live pipelines; eviction+rebuild caused 100ms+ hitches. DM_GFX_PIPE_LIMIT raises it.
 #endif
@@ -5363,8 +5362,11 @@ void record(const VkGraphicsPipelineCreateInfo &ci,const XbgPipelineKey &key){
     put(0x57504c58);put(uint32_t(keys.size()));for(auto &k:keys){put(uint32_t(k.size()));pending.insert(pending.end(),k.begin(),k.end());}
     put(key.count);pending.insert(pending.end(),bytes.begin(),bytes.end());
 }
-void flush(){if(pseed::mode)pseed::merge(pending);   // [DOS2] NR-31: the seed records built so far go into this device's list
-    if(pending.empty()){if(pseed::mode)pseed::mark();return;}FILE *f=fopen(list_path().c_str(),"ab");if(!f)return;bool ok=fwrite(pending.data(),1,pending.size(),f)==pending.size();ok=fclose(f)==0&&ok;if(ok){pending.clear();if(pseed::mode)pseed::mark();}}
+void flush(){if(pseed::mode)pseed::merge(pending);
+    if(pending.empty()){if(pseed::mode)pseed::mark();return;}
+    struct stat st{};if(stat(list_path().c_str(),&st)==0 && st.st_size>(32l<<20)){pending.clear();return;}
+    FILE *f=fopen(list_path().c_str(),"ab");if(!f)return;bool ok=fwrite(pending.data(),1,pending.size(),f)==pending.size();ok=fclose(f)==0&&ok;if(ok){pending.clear();if(pseed::mode)pseed::mark();}}
+
 // gfx-shader-reuse：预热改写好的 SPIR-V，按着色器键留到 load_shader 取走（取走即删）；没用到的随 shutdown 释放。
 // gfx-shader-reuse: SPIR-V the warm-up rewrote, kept by shader key until load_shader takes it (taking removes it); unused entries
 // are freed at shutdown.
@@ -5537,7 +5539,7 @@ void worker(){
 // record the warm-up list keeps; a later frame takes it ready-made (take). The effect then appears a few frames late
 // the first time, instead of the frame waiting 22-50 ms for the driver (OnePlus 13, new spell effects). Off unless the
 // host asks (DM_GFX_ASYNC_PIPELINES; marker gfx-async-pipelines 1 / 0).
-bool async_on=false;std::deque<Rec> async_q;std::unordered_set<std::string> async_pending,async_failed;std::condition_variable async_cv;std::thread async_thread;
+int async_mode=0;bool async_on=false;
 std::atomic<uint64_t> async_built{0},async_skips{0};
 void async_worker(){
     setpriority(PRIO_PROCESS,0,5);
@@ -5782,7 +5784,7 @@ void pipeline_lookup(PipelineLease &out,const XbgPipelineKey &key,bool cacheable
 if(pipe_stats)pstat_log(out.pipeline);uint64_t dt=timing_clock()-t0;if(dt>=compile_ns)++pipelines_unsaved;++warm::creates;warm::create_ns+=dt;++hud::pipelines;hud::pipeline_ns+=dt;warm::create_max_ns=std::max(warm::create_max_ns,dt);if(cacheable)warm::record(*graphics,key);}
     else{uint64_t t0=timing_clock();VkComputePipelineCreateInfo cc=*compute;if(pipe_stats)cc.flags|=VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;const std::string &shader_key=state.shader[5]->key;pipeguard::begin(shader_key);VkResult made;{gpguard::Lock serial;made=vkCreateComputePipelines(cfg.device,pipeline_cache,1,&cc,nullptr,&out.pipeline);}if(made==VK_INCOMPLETE && out.pipeline)made=VK_SUCCESS;pipeguard::end(shader_key,made==VK_SUCCESS);if(made!=VK_SUCCESS){if(out.pipeline)vkDestroyPipeline(cfg.device,out.pipeline,nullptr);char why[64];snprintf(why,sizeof why,"failed to build (result=%d)",int(made));pipeguard::record(shader_key,why);out.pipeline=VK_NULL_HANDLE;out.transient=true;return;}++pipelines_unsaved;++hud::pipelines;hud::pipeline_ns+=timing_clock()-t0;if(pipe_stats)pstat_log(out.pipeline);}
     if(!cacheable){out.transient=true;return;}
-    {static bool once=false;if(!once){once=true;if(const char*e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=65536){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}}}
+    {static bool once=false;if(!once){once=true;if(const char*e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=32768){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}}}
     if(pipeline_objects.size()==pipeline_object_limit){
         // All prior draws/dispatches waited their fence. This lookup occurs
         // before binding the current pipeline; no retained entry is in flight.
@@ -8070,7 +8072,9 @@ bool first_draw_covers(const Pass &p,int prim,int first,int count,const p_draw_i
 // stage, no capture running, and no samples counted once the game has recorded a samples-passed report. D2R counts samples
 // for every draw after its first counter reset but never reports them, so counting alone excluded every draw (fc46144).
 bool async_skippable(const std::vector<VkPipelineColorBlendAttachmentState> &att,const VkPipelineDepthStencilStateCreateInfo &ds){
-    if(!warm::async_on || (state.count_samples && samples_report_seen) || nrocc::in_pair() || capture.active || ds.depthWriteEnable)return false;
+    if(!warm::async_on || capture.active)return false;
+    if(warm::async_mode>=2)return true;
+    if((state.count_samples && samples_report_seen) || nrocc::in_pair() || ds.depthWriteEnable)return false;
     if(ds.stencilTestEnable && (ds.front.writeMask || ds.back.writeMask))return false;
     bool writes=false;for(auto &a:att)if(a.colorWriteMask){if(!a.blendEnable || a.dstColorBlendFactor==VK_BLEND_FACTOR_ZERO)return false;writes=true;}
     if(!writes)return false;
@@ -9915,7 +9919,7 @@ extern "C" int xbg_game_initialize(const xbg_game_config *c,char *error,size_t b
     {const char *e=getenv("DM_GFX_SLOTS");if(e&&*e){int n=atoi(e);if(n>=2 && n<=MAX_SLOTS)slot_count=n;else xbg_logf("NVN slots: DM_GFX_SLOTS=%s 超出 2..%d，保持 %d",e,MAX_SLOTS,slot_count);}
      xbg_logf("NVN slots: 帧槽环 %d 个 (%s)",slot_count,slot_count>2?"CPU/GPU 重叠模式":"原 2 槽行为");}
     // [BL2] 管线缓存上限：BL2 的实际工作集超过 4096 种组合，会持续“建一条挤一条”。调大可消除这种重建。
-    if(const char *e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=65536){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}
+    if(const char *e=getenv("DM_GFX_PIPE_LIMIT")){long v=atol(e);if(v>=512 && v<=32768){pipeline_object_limit=size_t(v);xbg_logf("NVN pipeline cache limit %zu (DM_GFX_PIPE_LIMIT)",pipeline_object_limit);}}
     cfg=*c;xbg_logf("NVN completion_wait enabled=%d legacy_waitall=%d",int(completion_wait_enabled),int(legacy_waitall));vkGetPhysicalDeviceProperties(cfg.physical,&properties);vkGetPhysicalDeviceMemoryProperties(cfg.physical,&memories);{char line[512];int at=snprintf(line,sizeof line,"NVN caps memory types");for(uint32_t i=0;i<memories.memoryTypeCount && at<int(sizeof line)-24;i++)at+=snprintf(line+at,sizeof line-at," %u:%#x/h%u",i,unsigned(memories.memoryTypes[i].propertyFlags),memories.memoryTypes[i].heapIndex);xbg_logf("%s",line);}
     VkPhysicalDeviceProperties2 pp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};pp.pNext=&subgroup;vkGetPhysicalDeviceProperties2(cfg.physical,&pp);
 #ifdef DM_GAME_ETERNAL
@@ -10094,8 +10098,8 @@ extern "C" int xbg_game_initialize(const xbg_game_config *c,char *error,size_t b
       xbg_logf("NVN readback buffers the other slot reads are written by the GPU=%d (marker gfx-xview-guard)",int(xview_guard));}
      {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-upload-prologue").c_str(),"rb");upload_prologue=false;if(m){upload_prologue=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_UPLOAD_PROLOGUE"))upload_prologue=atoi(e)!=0;
       xbg_logf("NVN whole uploads of images not yet used in a submission go ahead of it=%d (marker gfx-upload-prologue)",int(upload_prologue));}
-     {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-async-pipelines").c_str(),"rb");warm::async_on=false;if(m){warm::async_on=fgetc(m)!='0';fclose(m);}else if(const char *e=getenv("DM_GFX_ASYNC_PIPELINES"))warm::async_on=atoi(e)!=0;
-      xbg_logf("NVN background builds for skippable draws=%d (marker gfx-async-pipelines)",int(warm::async_on));}
+          {FILE *m=fopen(((cut==std::string::npos?dir:dir.substr(0,cut))+"/gfx-async-pipelines").c_str(),"rb");warm::async_mode=0;warm::async_on=false;if(m){int c=fgetc(m);warm::async_mode=c=='2'?2:c!='0'?1:0;warm::async_on=warm::async_mode>0;fclose(m);}else if(const char *e=getenv("DM_GFX_ASYNC_PIPELINES")){warm::async_mode=atoi(e);warm::async_on=warm::async_mode>0;}
+      xbg_logf("NVN background builds for skippable draws=%d (marker gfx-async-pipelines)",warm::async_mode);}
      {uint32_t n=0;vkEnumerateDeviceExtensionProperties(cfg.physical,nullptr,&n,nullptr);std::vector<VkExtensionProperties> ext(n);vkEnumerateDeviceExtensionProperties(cfg.physical,nullptr,&n,ext.data());
       std::string list;for(auto &e:ext){list+=e.extensionName;list+=' ';}
       format_feature_flags2=properties.apiVersion>=VK_API_VERSION_1_3;for(auto &e:ext)if(!strcmp(e.extensionName,VK_KHR_FORMAT_FEATURE_FLAGS_2_EXTENSION_NAME))format_feature_flags2=true;
