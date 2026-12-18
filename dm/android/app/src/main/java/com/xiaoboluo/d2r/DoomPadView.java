@@ -491,8 +491,7 @@ private final Runnable fpsTick = new Runnable() {
         opacity = Math.max(5, Math.min(100, p.getInt("opacity", OPACITY_DEFAULT))) / 100f; sizeK = Math.max(60, Math.min(160, p.getInt("size", SIZE_DEFAULT))) / 100f;
         shown = p.getBoolean("shown", true); lookOn = p.getBoolean("look_on", true); autoAdsFire = p.getBoolean("auto_ads_fire", true); autoSprintLock = p.getBoolean("auto_sprint_lock", true);
         if (!autoSprintLock) sprintLocked = false; hideLeftStick = p.getBoolean("hide_left_stick", DmActivity.BL2); tick = p.getBoolean("tick", false);
-        menuTouchMode = p.getBoolean("menu_touch_mode", false);
-
+        menuTouchMode = false;
         autoHide = p.getBoolean("pad_autohide", false); autoHideSec = Math.max(2, Math.min(30, p.getInt("pad_autohide_s", 5)));
         if (!autoHide) autoHidden = false;
         boolean sp = p.getBoolean("split", false); if (sp != split) { split = sp; if (builtFor != -2) { releaseAllLocked(); builtFor = -2; } }
