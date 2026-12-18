@@ -5392,7 +5392,7 @@ void record(const VkGraphicsPipelineCreateInfo &ci,const XbgPipelineKey &key){
 }
 void flush(){if(pseed::mode)pseed::merge(pending);
     if(pending.empty()){if(pseed::mode)pseed::mark();return;}
-    struct stat st{};if(stat(list_path().c_str(),&st)==0 && st.st_size>(32l<<20)){pending.clear();return;}
+    struct stat st{};if(stat(list_path().c_str(),&st)==0 && st.st_size>(2l<<20)){pending.clear();return;}
     FILE *f=fopen(list_path().c_str(),"ab");if(!f)return;bool ok=fwrite(pending.data(),1,pending.size(),f)==pending.size();ok=fclose(f)==0&&ok;if(ok){pending.clear();if(pseed::mode)pseed::mark();}}
 
 // gfx-shader-reuse：预热改写好的 SPIR-V，按着色器键留到 load_shader 取走（取走即删）；没用到的随 shutdown 释放。
