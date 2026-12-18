@@ -4835,7 +4835,35 @@ uint64_t crc(const uint8_t *b,size_t n){static uint32_t t[256];static std::once_
     uint32_t c=0xffffffffu;for(size_t i=0;i<n;i++)c=t[(c^b[i])&0xff]^(c>>8);return c^0xffffffffu;}   // zlib CRC-32 (xgs_pack.py)
 void open_once(){
     std::lock_guard<std::mutex> l(mu);if(mode>=0)return;const char *e=getenv("DM_GFX_SHADER_PACK");mode=e && *e?atoi(e):1;if(mode<0 || mode>2)mode=1;if(!mode || !cfg.shader_directory)return;
-    const std::string path=std::string(cfg.shader_directory)+"/shaders.xgspack";const uint64_t t0=timing_clock();int f=::open(path.c_str(),O_RDONLY|O_CLOEXEC);if(f<0){xbg_logf("NVN shader pack %s: none (bundles read one file each)",path.c_str());return;}
+    const std::string path=std::string(cfg.shader_directory)+"/shaders.xgspack";const uint64_t t0=timing_clock(); int f=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+ if(f<0){
+     DIR *d=opendir(cfg.shader_directory);std::vector<std::string> keys;
+     if(d){while(dirent *de=readdir(d)){std::string n=de->d_name;if(n.size()>4 && n.size()-4<32 && !n.compare(n.size()-4,4,".xgs"))keys.push_back(n.substr(0,n.size()-4));}closedir(d);}
+     if(keys.size()>=64){
+         std::sort(keys.begin(),keys.end());
+         std::string tmp=path+".tmp";FILE *out=fopen(tmp.c_str(),"wb");
+         if(out){
+             uint64_t off=(16+keys.size()*sizeof(Ent)+15)&~15ull;
+             std::vector<Ent> widx(keys.size());uint32_t hdr[4]={0x50534758u,1u,uint32_t(keys.size()),0u};
+             fwrite(hdr,4,4,out);fwrite(widx.data(),sizeof(Ent),widx.size(),out);
+             std::vector<uint8_t> buf;
+             for(size_t i=0;i<keys.size();i++){
+                 FILE *in=fopen((std::string(cfg.shader_directory)+"/"+keys[i]+".xgs").c_str(),"rb");
+                 if(!in)continue;fseek(in,0,SEEK_END);long sz=ftell(in);rewind(in);
+                 if(sz<=0 || sz>16*1024*1024){fclose(in);continue;}
+                 buf.resize(size_t(sz));if(fread(buf.data(),1,buf.size(),in)!=buf.size()){fclose(in);continue;}fclose(in);
+                 while(uint64_t(ftell(out))<off)fputc(0,out);
+                 memset(widx[i].key,0,32);memcpy(widx[i].key,keys[i].data(),keys[i].size());
+                 widx[i].off=off;widx[i].size=uint32_t(buf.size());widx[i].pad=0;widx[i].hash=crc(buf.data(),buf.size());
+                 fwrite(buf.data(),1,buf.size(),out);off=(off+buf.size()+15)&~15ull;
+             }
+             fseek(out,16,SEEK_SET);fwrite(widx.data(),sizeof(Ent),widx.size(),out);
+             fclose(out);rename(tmp.c_str(),path.c_str());
+             f=::open(path.c_str(),O_RDONLY|O_CLOEXEC);
+         }
+     }
+     if(f<0){xbg_logf("NVN shader pack %s: none (bundles read one file each)",path.c_str());return;}
+ }
     struct stat st{};uint32_t h[4]={};bool ok=!fstat(f,&st) && pread(f,h,16,0)==16 && h[0]==0x50534758u && h[1]==1u && h[2]<(1u<<22);
     std::vector<Ent> v;if(ok){v.resize(h[2]);ok=pread(f,v.data(),v.size()*sizeof(Ent),16)==ssize_t(v.size()*sizeof(Ent));}
     for(size_t i=0;ok && i<v.size();i++){ok=v[i].key[31]==0 && v[i].off>=16+v.size()*sizeof(Ent) && v[i].off+v[i].size<=uint64_t(st.st_size) && (!i || strcmp(v[i-1].key,v[i].key)<0);}
